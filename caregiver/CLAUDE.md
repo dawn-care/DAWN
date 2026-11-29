@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-The caregiver-facing web app for DAWN. React + TypeScript + Vite SPA where a caregiver manages media/prompts/widgets and schedules them into a carepartner's daily agenda. See the repo-root `CLAUDE.md` for the full monorepo picture (backend, carepartner app, Docker/data model); this file covers only what's specific to working in `caregiver/`.
+The caregiver-facing web app for DAWN. React + TypeScript + Vite SPA where a caregiver manages media, edits screen widgets (including messages), and schedules media for a carepartner. See the repo-root `CLAUDE.md` for the full monorepo picture (backend, carepartner app, Docker/data model); this file covers only what's specific to working in `caregiver/`.
 
 ## Commands
 
@@ -32,22 +32,29 @@ Single `<Routes>` tree. `AuthContext` (`src/context/AuthContext.tsx`) holds `isA
 
 `/login` offers Google and, under it, sign-in with an emailed code (`src/login/EmailSignIn.tsx`, calls in `src/login/api.ts`): the email, then the 6-digit code. The email field is read-only while a code is sending, and the code step checks against the address the code went to (`sentTo`), not the field. "Already have a code? Enter here" (a text link under Send Code) goes to the code step without sending one (after a reload, or when the sending limit is reached, which points to it). Send a new code waits 30 seconds, and the two buttons under Sign in share a row only when the card is wide enough. A right code has already started the session (and is used up), so `Login` only loads who signed in (`finishSignIn`) and the usual redirect follows; if that load fails, the caregiver is told to reload, not to enter the code again. For the two rate limits (`RATE_LIMITED`, `TOO_MANY_GUESSES`) the server's own message is shown, since it says how long to wait.
 
-### API calls: per-component, except the media page
+### API calls: grouped by feature
 
-There is no app-wide `api.ts`/service module. Each older page/component that talks to the backend independently reads `const API_URL = import.meta.env.VITE_API_URL` at the top of the file and calls `fetch`/`axios` directly inline (see `src/pages/Login.tsx`, `src/pages/AccountSetup.tsx`, `src/components/ConfigurationForm.tsx`). The newer feature folders (so far `src/media/`, `src/screen/`, `src/calendar/` and `src/login/`) keep one `api.ts` for their feature, with typed responses, an `ApiError` carrying the server's `code`, and `friendlyError` for caregiver wording; follow that for a new feature built on the endpoints in `docs/api/screen-and-media.md`. Don't add one app-wide client, and don't move the older inline calls into these files.
+There is no app-wide `api.ts`/service module. `src/media/api.ts`, `src/screen/api.ts`, `src/calendar/api.ts`, and `src/login/api.ts` own the calls for their features. They read `VITE_API_URL` and keep request/response types alongside the calls. Content APIs use `ApiError` with the server's `code` and `friendlyError` for caregiver wording; the calendar reuses the media feature's `ApiError`. Follow the existing feature pattern and the contracts in `docs/api/screen-and-media.md`. Some account/setup pages still make calls inline (for example `src/pages/AccountSetup.tsx`); don't move those calls or introduce an app-wide client unless asked.
 
-### Module/Configuration types mirror the backend
+### Current content types and endpoints
 
-The backend's `Module` (`module_type: photo|video|audio|weather|news|sports|messages` + a per-type metadata table) and `Configuration` (scheduling: `occurence_type`, `occurence_definition`, `position`, `timed`/`time`) concepts are re-declared as discriminated-union TypeScript interfaces per file rather than shared types — e.g. `ModuleItem`/`MediaItem`/`WeatherItem`/`NewsItem` in `src/pages/Library.tsx`, `ConfigurationWithMetadata` in `src/components/AgendaList.tsx`. When backend field names or module types change, expect to update these interfaces in multiple places, not one central model file.
+The caregiver uses the media, screen layout, and scheduled-item APIs. The legacy Module, Configuration, Exception, per-type media/widget, and prompt APIs have been removed; do not reintroduce their models or endpoints.
+
+- `src/media/api.ts` defines `Media`, `FamilyMember`, and the subset of `ScheduledItem` used by the media page. Media uses `kind` (`photo`, `video`, `audio`) and `display_name`, with files accessed through the returned URL. Calls use `/media`, `/family-members`, and `/scheduled-items` relative to the API base.
+- `src/screen/api.ts` defines `LayoutWidget`, `LayoutWidgetInput`, and widget configuration types. `/screen-layout` loads and saves the whole widget list, including grid corners and configuration. Messages and location reassurance are message widget settings, not separate prompt records. `/widgets/sports/teams` supplies the team picker.
+- `src/calendar/api.ts` defines the calendar's `ScheduledItem`, `Occurrence`, `ItemInput`, and `ScreenSettings`. `/scheduled-items` creates, updates, and deletes scheduled media; `/calendar` returns expanded occurrences; `/screen-settings` manages awake hours. Repeats are `once`, `daily`, `weekly`, or `monthly`; deleting one occurrence uses `scope=occurrence&date=`, and deleting a series uses `scope=series`.
+
+These TypeScript types mirror the backend contracts by hand. When a response changes, check each feature that consumes it, including the media and calendar representations of a scheduled item.
 
 Key pages by role:
-- `src/pages/Library.tsx` — central content hub: list/search/filter all modules, launch create modals, delete/rename.
-- `src/components/ConfigurationForm.tsx` — create/edit a `Configuration` (recurrence: daily/weekly/monthly/yearly/single, position, optional time) for a module, including single-day exceptions off `currentDate`.
-- `src/pages/CalendarView.tsx` / `src/pages/AgendaView.tsx` + `src/components/AgendaList.tsx` — calendar navigation and the resolved per-day agenda (configurations + exceptions merged).
-- `src/pages/MediaFormCreate.tsx` / `MediaFormUpdate.tsx` / `MediaFormDelete.tsx`, `src/pages/PromptForm.tsx`, `src/pages/WidgetForm.tsx` — per-module-type CRUD forms.
-- `src/pages/AccountSetup.tsx` / `src/pages/SelectCarepartner.tsx` — device-pairing-code flow and carepartner selection that sets `activeCarePartnerId`.
+- `src/pages/Media.tsx` with `src/media/` — media library, upload/recording, details, tagging, and removal.
+- `src/pages/Home.tsx` with `src/screen/` — screen preview and widget layout editing.
+- `src/pages/Calendar.tsx` with `src/calendar/ScheduleForm.tsx` — calendar and media scheduling.
+- `src/pages/Family.tsx` — family members and their associated media.
+- `src/pages/Preview.tsx` — the carepartner web app's screen preview.
+- `src/pages/AccountSetup.tsx` / `src/pages/SelectCarepartner.tsx` — pairing and carepartner selection that sets `activeCarePartnerId`.
 
-These page components are intentionally large and self-contained (state, API calls, and form UI together) — that's the established pattern here, not something to refactor apart unless asked.
+Keep feature API calls, reusable logic, and UI in their existing feature folders; the pages compose them.
 
 ### Screen editor (`src/screen/`, shown by `src/pages/Home.tsx`)
 
