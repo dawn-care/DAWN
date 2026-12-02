@@ -116,7 +116,7 @@ func (s *TouchService) RecordTouches(ctx context.Context, carepartnerID int, eve
 	}
 	for i, e := range events {
 		if err := ValidateTouch(e); err != nil {
-			return fmt.Errorf("event %d: %w", i, err)
+			return fmt.Errorf("event %d: %w", i+1, err)
 		}
 	}
 

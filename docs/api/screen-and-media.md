@@ -733,7 +733,7 @@ The tablet's report queue (`carepartner/src/reports/queue.ts`) acts on the statu
 | `400` | The batch can never be stored: a malformed body, an unknown field, a rule above broken by any one event, 0 or more than 50 events, or an unknown `carepartner_id`. Nothing from the batch is stored. | Drops the batch and logs a warning. |
 | `500` | The server couldn't store it right now, for example the database is down. | Retries the batch later. |
 
-Errors are `{"error": "..."}` without a `code`. A `400` names the first problem, such as `"event 2: invalid touch batch: unknown gesture"`; a `500` is always `"could not store touches"`, with the cause in the server log.
+Errors are `{"error": "..."}` without a `code`. A `400` names the first problem and which event it is in, counting from 1, such as `"event 2: invalid touch batch: unknown gesture"` for the second event; a `500` is always `"could not store touches"`, with the cause in the server log.
 
 Sending a batch again is safe: an event already stored for the same carepartner, screen, gesture and `first_at` is skipped. So a batch the server stored but whose `204` never reached the tablet isn't stored twice when the tablet retries.
 

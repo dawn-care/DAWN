@@ -158,7 +158,7 @@ func TestRecordTouches_ThroughTheService(t *testing.T) {
 		h, _ := setup(t)
 		response := post(h, batch(widgetEvent, strings.Replace(nightEvent, `"count":1`, `"count":0`, 1)))
 		require.Equal(t, http.StatusBadRequest, response.Code)
-		require.Contains(t, response.Body.String(), "event 1")
+		require.Contains(t, response.Body.String(), "event 2")
 	})
 	t.Run("missing carepartner_id or events: 400", func(t *testing.T) {
 		h, _ := setup(t)
