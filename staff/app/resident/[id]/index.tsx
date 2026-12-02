@@ -1,7 +1,9 @@
 /**
  * S2 · What's happening
  *
- * The situation picker for one resident. Also the place staff edit sleeping
+ * The situation picker for one resident. "Something else" under the
+ * situations has no media of its own, so it goes straight to asking the
+ * caregiver for a video. Also the place staff edit sleeping
  * hours, since the rule is "wherever staff can play content, they can edit
  * sleeping hours".
  *
@@ -167,6 +169,22 @@ export default function ResidentScreen() {
           </Pressable>
         ))}
       </View>
+
+      {/* Nothing in the library is filed under it, so this goes straight to asking the caregiver */}
+      <Pressable
+        onPress={() => {
+          logEvent({ type: 'situation_selected', residentId: resident.id, situation: 'something_else' });
+          router.push(`/resident/${resident.id}/request?situation=something_else`);
+        }}
+        className="mb-3 flex-row items-center rounded-2xl border border-dashed border-border p-4 active:opacity-70"
+      >
+        <Ionicons name="chatbubble-ellipses-outline" size={26} color={colors.accent} />
+        <View className="ml-3 flex-1">
+          <Text className="text-lg font-semibold leading-6 text-ink">Something else</Text>
+          <Text className="text-base text-ink-muted">Ask the caregiver for a video</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={22} color={colors.inkMuted} />
+      </Pressable>
 
       {/* Sleeping hours — editable by staff and caregivers */}
       <View className="mt-3 rounded-2xl border border-border bg-surface p-4">

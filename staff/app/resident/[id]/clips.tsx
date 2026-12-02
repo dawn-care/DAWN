@@ -202,7 +202,11 @@ export default function ClipsScreen() {
       })}
 
       <Pressable
-        onPress={() => router.push(`/resident/${residentId}/request?situation=${situation ?? ''}`)}
+        onPress={() =>
+          router.push(
+            `/resident/${residentId}/request?situation=${situation ?? ''}${folderId ? `&folderId=${folderId}` : ''}`,
+          )
+        }
         className="mt-2 items-center py-3 active:opacity-70"
       >
         <Text className="text-lg font-semibold text-link underline">

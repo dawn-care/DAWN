@@ -26,7 +26,7 @@ Env vars (`VITE_API_URL`, `VITE_GOOGLE_CLIENT_ID`) come from `.env.development` 
 Single `<Routes>` tree. `AuthContext` (`src/context/AuthContext.tsx`) holds `isAuthenticated`/`user` (the session, from Google or an emailed code) and `activeCarePartnerId` — the carepartner currently being managed, persisted to `localStorage` so it survives reloads. A caregiver can manage multiple carepartners; nothing in the UI scopes data by carepartner except this one context value. Two nested gates read it:
 
 - `RequireLogin` (`src/components/RequireLogin.tsx`), the outer one, wraps every route except `/login`. After a reload it asks `GET /me` who is signed in (the session is a cookie, not kept in memory) and sends anyone not logged in to `/login`, passing the page they wanted as `state.from` so Login returns them there. Only a 401 counts as logged out: any other failure (server down, a 500, no network) is logged and shows "Couldn't reach the server" with Try again, rather than sending a signed-in caregiver back to Google. This is a front-end gate only: the server still leaves most API routes unprotected.
-- `RequireCarePartner` (`src/components/RequireCarepartner.tsx`), the inner one, wraps `/`, `/calendar`, `/media`, `/family` and `/preview`, and redirects to `/setup` if `activeCarePartnerId` is falsy. It doesn't check the login itself; it relies on sitting inside `RequireLogin`. `/settings`, `/setup` and `/select-carepartner` need a login but not a carepartner.
+- `RequireCarePartner` (`src/components/RequireCarepartner.tsx`), the inner one, wraps `/`, `/calendar`, `/media`, `/requests`, `/family` and `/preview`, and redirects to `/setup` if `activeCarePartnerId` is falsy. It doesn't check the login itself; it relies on sitting inside `RequireLogin`. `/settings`, `/setup` and `/select-carepartner` need a login but not a carepartner.
 
 `src/context/session.ts` holds what signing in and out share: `fetchCurrentUser` (`GET /me`, `null` on 401), `useSignIn` (fills `AuthContext` and picks the carepartner with `pickCarepartner`: the saved one if it is still theirs, otherwise their first), `pathAfterLogin` (`/setup` with no carepartner, otherwise `state.from` or `/`) and `useLogout`. `/login` also asks `GET /me`, so a signed-in caregiver who opens it goes straight on.
 
@@ -34,7 +34,7 @@ Single `<Routes>` tree. `AuthContext` (`src/context/AuthContext.tsx`) holds `isA
 
 ### API calls: grouped by feature
 
-There is no app-wide `api.ts`/service module. `src/media/api.ts`, `src/screen/api.ts`, `src/calendar/api.ts`, and `src/login/api.ts` own the calls for their features. They read `VITE_API_URL` and keep request/response types alongside the calls. Content APIs use `ApiError` with the server's `code` and `friendlyError` for caregiver wording; the calendar reuses the media feature's `ApiError`. Follow the existing feature pattern and the contracts in `docs/api/screen-and-media.md`. Some account/setup pages still make calls inline (for example `src/pages/AccountSetup.tsx`); don't move those calls or introduce an app-wide client unless asked.
+There is no app-wide `api.ts`/service module. `src/media/api.ts`, `src/screen/api.ts`, `src/calendar/api.ts`, `src/login/api.ts`, and `src/requests/api.ts` own the calls for their features. They read `VITE_API_URL` and keep request/response types alongside the calls. Content APIs use `ApiError` with the server's `code` and `friendlyError` for caregiver wording; the calendar and video requests reuse the media feature's `ApiError`. Follow the existing feature pattern and the contracts in `docs/api/screen-and-media.md`. Some account/setup pages still make calls inline (for example `src/pages/AccountSetup.tsx`); don't move those calls or introduce an app-wide client unless asked.
 
 ### Current content types and endpoints
 
@@ -43,6 +43,7 @@ The caregiver uses the media, screen layout, and scheduled-item APIs. The legacy
 - `src/media/api.ts` defines `Media`, `FamilyMember`, and the subset of `ScheduledItem` used by the media page. Media uses `kind` (`photo`, `video`, `audio`) and `display_name`, with files accessed through the returned URL. Calls use `/media`, `/family-members`, and `/scheduled-items` relative to the API base.
 - `src/screen/api.ts` defines `LayoutWidget`, `LayoutWidgetInput`, and widget configuration types. `/screen-layout` loads and saves the whole widget list, including grid corners and configuration. Messages and location reassurance are message widget settings, not separate prompt records. `/widgets/sports/teams` supplies the team picker.
 - `src/calendar/api.ts` defines the calendar's `ScheduledItem`, `Occurrence`, `ItemInput`, and `ScreenSettings`. `/scheduled-items` creates, updates, and deletes scheduled media; `/calendar` returns expanded occurrences; `/screen-settings` manages awake hours. Repeats are `once`, `daily`, `weekly`, or `monthly`; deleting one occurrence uses `scope=occurrence&date=`, and deleting a series uses `scope=series`.
+- `src/requests/api.ts` defines `VideoRequest`. `/video-requests` lists a carepartner's requests from staff (`status=open` for the nav bar's count), and `/video-requests/{id}/done` marks one done.
 
 These TypeScript types mirror the backend contracts by hand. When a response changes, check each feature that consumes it, including the media and calendar representations of a scheduled item.
 
@@ -51,6 +52,7 @@ Key pages by role:
 - `src/pages/Home.tsx` with `src/screen/` — screen preview and widget layout editing.
 - `src/pages/Calendar.tsx` with `src/calendar/ScheduleForm.tsx` — calendar and media scheduling.
 - `src/pages/Family.tsx` — family members and their associated media.
+- `src/pages/Requests.tsx` with `src/requests/` — video requests from staff, and the nav bar's count of open ones.
 - `src/pages/Preview.tsx` — the carepartner web app's screen preview.
 - `src/pages/AccountSetup.tsx` / `src/pages/SelectCarepartner.tsx` — pairing and carepartner selection that sets `activeCarePartnerId`.
 
@@ -85,6 +87,10 @@ The media page's header has three ways to add something, each opening its panel 
 - **Leaving mid-recording:** the panels report recording through `onRecordingChange`; while it's on, or while a photo or recording waits unsaved in `SavePanel`, clicking a card or another header button first asks "Throw away your recording?" (or photo, or video), and throwing it away empties the queue. Closing or reloading the tab gets the browser's own question (`beforeunload`). Nav bar links don't ask, since `BrowserRouter` can't block a route change. The panels' own X and Retake don't ask: those are deliberate.
 - **No device:** the camera and voice buttons are always clickable. With no camera or microphone, a refused permission or a browser that can't record, the panel shows why (`RECORDING_MESSAGES`) with Try again. If only the microphone can't be used (blocked, busy, missing), the camera opens on its own and Video mode says videos will have no sound (`NO_SOUND`).
 - **Testing without a camera:** start Chrome or another Chromium browser with `--use-fake-device-for-media-stream` (and a separate `--user-data-dir` so it runs beside your usual browser); it offers a fake camera and microphone.
+
+### Video requests (`src/requests/`, shown by `src/pages/Requests.tsx`)
+
+Staff ask, from the staff app, for a video when the carepartner needs one the library doesn't have (`POST /api/video-requests`): a topic (a media situation, asking for someone, optionally naming a family member, or something else) and an optional typed message. The nav bar's Video requests item shows how many are open (`useOpenRequestCount`: on load, every minute while the tab is visible, when the tab comes back, and when this tab marks one done through `notifyRequestsChanged`). The page lists open requests (with staff's message and how to tag the new video) with Add a video (to `/media`) and Mark done, and done ones below. `TOPIC_LABELS` in `constants.ts` takes the situations' wording from `SITUATIONS` in `src/media/constants.ts`, so topics read the same as media tags; it must cover every topic in `Topics` in `server/internal/models/video_requests`. There is no push or email yet: the caregiver sees a request the next time the count is checked.
 
 ### Shared rules (`../shared`)
 

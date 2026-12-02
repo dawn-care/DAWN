@@ -8,7 +8,8 @@
  * Responsibilities:
  *  - Show the D.A.W.N. branding
  *  - Show the active carepartner's initials avatar and name
- *  - Link to Carepartner Screen, Calendar, and Photos, Videos & Audio
+ *  - Link to Carepartner Screen, Calendar, Photos, Videos & Audio, and Video requests,
+ *    with how many video requests from staff are waiting (useOpenRequestCount)
  *  - Link to account settings, labeled with the signed-in caregiver's name, with the theme menu beside it
  *
  * /family exists as a stub route but is intentionally not linked here yet.
@@ -17,8 +18,9 @@
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
 import ThemeMenu from "./ThemeMenu";
-import { Calendar, Image, Monitor, User } from "lucide-react";
+import { Calendar, Film, Image, Monitor, User } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useOpenRequestCount } from "../requests/useOpenRequestCount";
 
 /* ============================
    Static Data
@@ -46,6 +48,11 @@ const NAV_ITEMS: { to: string; label: string; end?: boolean; icon: ReactNode }[]
     to: "/media",
     label: "Photos, Videos & Audio",
     icon: <Image size={22} aria-hidden="true" className="shrink-0" />,
+  },
+  {
+    to: "/requests",
+    label: "Video requests",
+    icon: <Film size={22} aria-hidden="true" className="shrink-0" />,
   },
 ];
 
@@ -92,6 +99,8 @@ export default function NavBar() {
 
   const carepartner = user?.carepartners?.find((cp) => cp.id === activeCarePartnerId);
   const carepartnerName = carepartner?.name ?? "";
+  // Video requests from staff still waiting on the caregiver; the nav item's notification
+  const openRequests = useOpenRequestCount(activeCarePartnerId);
 
   /* ============================
      Render
@@ -134,7 +143,15 @@ export default function NavBar() {
           }
         >
           {item.icon}
-          {item.label}
+          <span className="grow">{item.label}</span>
+          {item.to === "/requests" && !!openRequests && (
+            <span
+              className="min-w-6 h-6 px-1.5 shrink-0 rounded-full bg-accent text-on-accent text-sm font-extrabold flex items-center justify-center"
+              aria-label={`${openRequests} waiting`}
+            >
+              {openRequests}
+            </span>
+          )}
         </NavLink>
       ))}
 

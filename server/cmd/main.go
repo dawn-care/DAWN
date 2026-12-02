@@ -23,6 +23,7 @@ import (
 	screenWidgetsCtrlr "server/internal/controllers/screen_widgets"
 	caregiverCtrlr "server/internal/controllers/user/caregiver"
 	pairingCtrlr "server/internal/controllers/user/device_pairing"
+	videoRequestsCtrlr "server/internal/controllers/video_requests"
 
 	familyRts "server/internal/routes/family"
 	mediaRts "server/internal/routes/media"
@@ -34,6 +35,7 @@ import (
 	screenWidgetsRts "server/internal/routes/screen_widgets"
 	caregiverRts "server/internal/routes/user"
 	pairingRts "server/internal/routes/user"
+	videoRequestsRts "server/internal/routes/video_requests"
 	newsRts "server/internal/routes/widgets/news"
 
 	authSvc "server/internal/services/auth"
@@ -46,6 +48,7 @@ import (
 	screenWidgetsSvc "server/internal/services/screen_widgets"
 	caregiverSvc "server/internal/services/user/caregiver"
 	pairingSvc "server/internal/services/user/device_pairing"
+	videoRequestsSvc "server/internal/services/video_requests"
 	newsSvc "server/internal/services/widgets/news"
 	weatherSvc "server/internal/services/widgets/weather"
 
@@ -209,6 +212,8 @@ func main() {
 	// Media
 	mediaService := mediaSvc.NewMediaService(db, minioClient, "media")
 	familyService := familySvc.NewFamilyService(db)
+	// Staff asking the caregiver for a video
+	videoRequestsService := videoRequestsSvc.NewVideoRequestService(db)
 
 	// Widgets
 	openWeatherKey := getEnvOrDefault("OPENWEATHER_API_KEY", "")
@@ -247,6 +252,7 @@ func main() {
 	// Media
 	mediaCtrl := mediaCtrlr.NewMediaController(mediaService)
 	familyCtrl := familyCtrlr.NewFamilyController(familyService)
+	videoRequestsCtrl := videoRequestsCtrlr.NewVideoRequestController(videoRequestsService)
 
 	// ------------ ROUTES ------------
 	// User
@@ -298,6 +304,7 @@ func main() {
 	// Media
 	mediaRts.RegisterMediaRoutes(r, mediaCtrl)
 	familyRts.RegisterFamilyRoutes(r, familyCtrl)
+	videoRequestsRts.RegisterVideoRequestRoutes(r, videoRequestsCtrl)
 
 	// Widgets
 	newsRts.RegisterSportsTeamsRoutes(r)

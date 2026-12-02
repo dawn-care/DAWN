@@ -123,7 +123,7 @@ export default function FamilyScreen() {
           )}
 
           <Pressable
-            onPress={() => router.push(`/resident/${residentId}/request`)}
+            onPress={() => router.push(`/resident/${residentId}/request?situation=asking_for_someone`)}
             className="mt-2 items-center rounded-2xl border border-dashed border-border py-4 active:opacity-70"
           >
             <Text className="text-lg font-semibold text-ink">Someone else</Text>

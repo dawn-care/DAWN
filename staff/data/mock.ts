@@ -1,6 +1,6 @@
 /**
- * Fake data for the parts of the staff app with no backend yet: sleeping hours
- * and requests to the caregiver. Residents, clips, family folders and ratings are
+ * Fake data for the parts of the staff app with no backend yet: sleeping hours.
+ * Residents, clips, family folders, ratings and requests to the caregiver are
  * real (data/server.ts). The situations are fixed here; the server only knows
  * their IDs.
  *

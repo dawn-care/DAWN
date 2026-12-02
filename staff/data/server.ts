@@ -1,6 +1,6 @@
 /**
- * Calls to the real server. Everything without a backend yet (sleeping hours,
- * ratings, requests to the caregiver) stays in data/mock.ts.
+ * Calls to the real server. Everything without a backend yet (sleeping hours)
+ * stays in data/mock.ts.
  */
 
 import { api, ApiError, apiWithStatus, mediaUrl } from "../lib/api";
@@ -238,4 +238,35 @@ export async function rateClip(residentId: number, playbackId: number, rating: R
     if (err instanceof ApiError && err.status === 409) return "closed";
     throw err;
   }
+}
+
+/**
+ * Topics staff can ask the caregiver for a video about: the situations
+ * (SITUATIONS in data/mock.ts) plus "Something else". Matches Topics in
+ * server/internal/models/video_requests.
+ */
+export const VIDEO_TOPICS = [...SERVER_SITUATIONS, "asking_for_someone", "something_else"] as const;
+export type VideoTopic = SituationId | "something_else";
+
+/** Longest note staff can add (MaxMessageLength on the server). */
+export const MAX_MESSAGE_LENGTH = 500;
+
+export interface VideoRequestInput {
+  topic: VideoTopic;
+  /** With "asking_for_someone", which family member, if staff picked one. */
+  familyMemberId?: number;
+  message?: string;
+}
+
+/** Asks the resident's caregiver for a video; the caregiver sees it as a notification. */
+export async function askForVideo(residentId: number, request: VideoRequestInput): Promise<void> {
+  await api("/video-requests", {
+    method: "POST",
+    body: JSON.stringify({
+      carepartner_id: residentId,
+      topic: request.topic,
+      family_member_id: request.familyMemberId ?? null,
+      message: request.message ?? null,
+    }),
+  });
 }

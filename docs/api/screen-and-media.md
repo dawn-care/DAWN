@@ -16,10 +16,11 @@ How the caregiver web app and the carepartner tablet talk to the new backend: th
 8. [Calendar](#calendar)
 9. [The tablet screen](#the-tablet-screen)
 10. [Playback](#playback)
-11. [Carepartner changes](#carepartner-changes)
-12. [Error codes](#error-codes)
-13. [Migration checklist](#migration-checklist)
-14. [Where this lives in the server](#where-this-lives-in-the-server)
+11. [Video requests](#video-requests)
+12. [Carepartner changes](#carepartner-changes)
+13. [Error codes](#error-codes)
+14. [Migration checklist](#migration-checklist)
+15. [Where this lives in the server](#where-this-lives-in-the-server)
 
 ## Basics
 
@@ -690,6 +691,38 @@ export interface Playback {
 }
 ```
 
+## Video requests
+
+Staff ask the caregiver, from the staff app, for a short video when the carepartner needs one the library doesn't have. The caregiver sees open requests as a notification (the count beside Video requests in the caregiver app's nav bar), reaches out to the family, adds the video, and marks the request done.
+
+`topic` is one of the media situations staff browse by (see [How staff find media](#how-staff-find-media)), so the request names the tag the new video should get, or `asking_for_someone` or `something_else`. Every ask is its own request.
+
+```ts
+interface VideoRequest {
+  id: number;
+  carepartner_id: number;
+  topic: "wants_to_go_home" | "doesnt_know_where" | "anxious_or_upset" | "starting_the_day"
+       | "winding_down" | "asking_for_someone" | "something_else";
+  family_member_id: number | null;   // with asking_for_someone, if staff picked someone
+  family_member_name: string | null; // null too if that family member was deleted since
+  message: string | null;            // what staff typed
+  created_at: string;                // RFC 3339
+  done_at: string | null;            // null while open
+}
+```
+
+### `POST /video-requests`
+
+Staff. Body `{"carepartner_id": 1, "topic": "asking_for_someone", "family_member_id": 4, "message": "Asked for Daniel three times since lunch."}`. `family_member_id` and `message` are optional. `family_member_id` is only allowed with `asking_for_someone` and must be this carepartner's family member (`INVALID_FAMILY_MEMBER`). `message` is trimmed, up to 500 characters (`INVALID_MESSAGE`), and an empty one is stored as `null`. Returns `201` with the `VideoRequest`. An unknown topic gets `INVALID_TOPIC`; a carepartner that doesn't exist gets `INVALID_REQUEST`.
+
+### `GET /video-requests?carepartner_id={id}&status=open`
+
+Caregiver. Returns `VideoRequest[]`, open ones first, newest first. `status` is `open` (only open ones, for the notification count) or `all` (the default).
+
+### `POST /video-requests/{id}/done`
+
+Caregiver. Body `{"carepartner_id": 1}`. Returns the `VideoRequest` with `done_at` set; marking it again keeps the first `done_at`. Another carepartner's request, or no such request, gets `NOT_FOUND`.
+
 ## Carepartner changes
 
 - `auto_start` is gone. The server no longer returns it and ignores it if sent. `wake_time` in screen settings replaces it.
@@ -711,7 +744,7 @@ export interface Playback {
 | `MEDIA_TOO_LONG` | 422 | Video or audio over 10 minutes | Videos and audio can be at most 10 minutes long. |
 | `UNREADABLE_MEDIA` | 422 | The server can't read the file's length | That file couldn't be read. Try exporting it again. |
 | `INVALID_SITUATION` | 400 | A situation isn't on the list | (a frontend bug; not shown to caregivers) |
-| `INVALID_FAMILY_MEMBER` | 400 | A family member isn't this carepartner's (deleted elsewhere, or a bad ID) | That family member is no longer here. Refresh to see the latest. |
+| `INVALID_FAMILY_MEMBER` | 400 | A family member isn't this carepartner's (deleted elsewhere, or a bad ID), or a video request names one without `asking_for_someone` | That family member is no longer here. Refresh to see the latest. |
 | `INVALID_RELATIONSHIP` | 400 | Family relationship over 60 characters | Keep the relationship under 60 characters. |
 | `INVALID_GUIDANCE_NOTE` | 400 | Guidance note over 1000 characters | Keep the note under 1000 characters. |
 | `INVALID_WAKE_TIME` | 400 | Wake time outside 06:00 to 10:00 | Wake time must be between 6:00 and 10:00 AM. |
@@ -730,6 +763,8 @@ export interface Playback {
 | `INVALID_MEDIA` | 400 | Media missing or another carepartner's | Choose something from this person's library. |
 | `INVALID_SCOPE` | 400 | Delete without `scope=series` or `occurrence` | (a frontend bug; not shown to caregivers) |
 | `NOT_AN_OCCURRENCE` | 400 | "Delete just this day" on a day the item isn't on | It isn't scheduled that day. |
+| `INVALID_TOPIC` | 400 | Video request topic isn't on the list | (a frontend bug; not shown to staff) |
+| `INVALID_MESSAGE` | 400 | Video request message over 500 characters | (the staff app stops at 500; not shown to staff) |
 | `INVALID_RANGE` | 400 | Calendar dates bad, reversed or more than 62 days apart | (a frontend bug; not shown to caregivers) |
 
 ## Migration checklist
@@ -764,4 +799,5 @@ If this guide and the server ever disagree, the server is right; please update t
 | Scheduled items and calendar | `server/internal/routes/scheduled_items/` | `server/internal/models/scheduled_items/scheduled_item_model.go` (`ScheduledItem`, `Occurrence`), `server/internal/services/scheduled_items/` (`recurrence.go`, validation) |
 | Tablet screen | `server/internal/routes/screen/` | `server/internal/services/screen/types.go` (the `/screen` response) |
 | Playback | `server/internal/routes/playback/playback.go` | `server/internal/models/playback/playback_model.go`, `server/internal/services/playback/playback_service.go` (source and status rules) |
+| Video requests | `server/internal/routes/video_requests/` | `server/internal/models/video_requests/video_request_model.go` (`Topics`: the media situations plus two), `server/internal/services/video_requests/` |
 | Database | | `server/internal/migrations/sql/` (migration 3 creates these tables; migration 6 moves widgets onto the grid and drops layout presets) |
