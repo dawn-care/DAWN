@@ -30,7 +30,7 @@ Every path in this guide is relative to the API base URL both apps already use, 
 | App | Setting | Local value |
 |---|---|---|
 | Caregiver (Vite) | `import.meta.env.VITE_API_URL` | `http://localhost:8080/api` |
-| Tablet (Expo) | `API_URL` from `carepartner/src/api/config.ts` | `http://localhost:8080/api`, or `http://10.0.2.2:8080/api` on the Android emulator |
+| Tablet (Expo) | `API_URL` from `carepartner/src/api/config.ts` | `http://localhost:8080/api`, on Android through the USB tunnel `npm start` sets up (`scripts/adb-tunnels.mjs`) |
 
 So `GET /screen` means `${API_URL}/screen`.
 

@@ -58,6 +58,8 @@ npm test                    # unit and component tests (Jest + React Native Test
 npm run e2e                 # end-to-end flows (Maestro), against the app installed on an emulator or tablet
 ```
 
+`npm start`, `npm run android` and `npm run e2e` (and `npm start` and `npm run android` in `staff/`) run through `scripts/adb-tunnels.mjs` at the repo root, which keeps a USB tunnel (`adb reverse`) from port 8080 on every connected Android device and emulator to the server on this computer, and puts back a device's other tunnels (such as Metro's) after it is replugged or adb restarts. That is why both Android apps default to `http://localhost:8080/api`. Its tests run with `npm run test:scripts` from the repo root (not in CI).
+
 Carepartner tests live in a `__tests__/` folder inside each feature folder under `carepartner/src/`, never in `carepartner/app/` (files there become routes). End-to-end flows are in `carepartner/.maestro/`. See `carepartner/CLAUDE.md` for details.
 
 ### Shared code (`shared/`)

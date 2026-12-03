@@ -1,18 +1,15 @@
 import appConfig, { allowsPlainHttp, updatesUrl, webBaseUrl } from "../../../app.config";
-import { localApiUrl } from "../config";
+import { LOCAL_API_URL } from "../config";
 
-describe("localApiUrl", () => {
-  it("uses 10.0.2.2 on Android, where the emulator reaches the computer", () => {
-    expect(localApiUrl("android")).toBe("http://10.0.2.2:8080/api");
-  });
-
-  it.each(["web", "ios"])("uses localhost on %s", (os) => {
-    expect(localApiUrl(os)).toBe("http://localhost:8080/api");
+describe("LOCAL_API_URL", () => {
+  // On Android, localhost reaches the computer through scripts/adb-tunnels.mjs's USB tunnel
+  it("is the computer's server at localhost on every platform", () => {
+    expect(LOCAL_API_URL).toBe("http://localhost:8080/api");
   });
 });
 
 describe("allowsPlainHttp", () => {
-  it.each([undefined, "", "http://10.0.2.2:8080/api", "HTTP://192.168.1.20:8080/api"])(
+  it.each([undefined, "", "http://localhost:8080/api", "HTTP://192.168.1.20:8080/api"])(
     "allows plain HTTP for a local server: %p",
     (url) => {
       expect(allowsPlainHttp(url)).toBe(true);

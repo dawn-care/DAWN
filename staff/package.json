@@ -4,9 +4,9 @@
   "version": "1.0.0",
   "description": "Staff app for DAWN (Daily Awareness and Well-being Navigator)",
   "scripts": {
-    "start": "expo start",
+    "start": "node ../scripts/adb-tunnels.mjs expo start",
     "web": "expo start --web",
-    "android": "expo run:android",
+    "android": "node ../scripts/adb-tunnels.mjs expo run:android",
     "ios": "expo run:ios",
     "lint": "expo lint"
   },

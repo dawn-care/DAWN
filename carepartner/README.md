@@ -33,12 +33,11 @@ You can start developing by editing the files inside the **app** directory. This
 
 ## Backend address
 
-With no setup, the app talks to a backend running on your computer at port 8080:
+With no setup, the app talks to a backend running on your computer at `http://localhost:8080/api`, on the web, the Android emulator and a tablet plugged in over USB.
 
-- **Web:** `http://localhost:8080/api`
-- **Android emulator:** `http://10.0.2.2:8080/api`, which is how the emulator reaches the computer it runs on. No `adb reverse` is needed.
+On Android, `localhost` is the device itself, so `npm start`, `npm run android` and `npm run e2e` keep a USB tunnel (`adb reverse`) open while they run: port 8080 on every connected tablet and emulator leads to port 8080 on your computer. They also put back any other tunnel a device had, such as Expo's one for Metro, when it is unplugged and plugged in again or adb restarts. This is `scripts/adb-tunnels.mjs` at the repo root; it prints a line each time it sets a device's tunnels. Without adb (`ANDROID_HOME` unset and no `adb` on the PATH) it says so and the command runs as usual.
 
-To use any other backend, copy `.env.example` to `.env.local` and set `EXPO_PUBLIC_API_URL`. A real tablet always needs this: use your computer's address on the local network (for example `http://192.168.1.20:8080/api`) or the deployed server.
+To use any other backend, copy `.env.example` to `.env.local` and set `EXPO_PUBLIC_API_URL`, for example your computer's address on the local network (`http://192.168.1.20:8080/api`) for a tablet that isn't plugged in, or the deployed server.
 
 Android blocks plain `http://` connections in release builds. The build allows them automatically when the server address is `http://` (including the local defaults above) and keeps them blocked for an `https://` server, so production builds stay secure. After changing `EXPO_PUBLIC_API_URL`, rebuild the app.
 
