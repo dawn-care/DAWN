@@ -61,7 +61,7 @@ export default function RequireLogin() {
 
   if (isAuthenticated) return <Outlet />;
   if (answer === "loggedOut") {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash }} />;
+    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash, loggedOut: true }} />;
   }
   if (answer === "failed") {
     return (

@@ -56,8 +56,11 @@ const Login = () => {
 
   const { isAuthenticated, user } = useAuth();
   const signIn = useSignIn();
-  // RequireLogin sends the page the caregiver was trying to open
-  const from = (useLocation().state as { from?: string } | null)?.from;
+  const locationState = useLocation().state as { from?: string; loggedOut?: boolean } | null;
+  // RequireLogin sends the page the caregiver was trying to open (and loggedOut: true
+  // after a 401, so Login skips re-checking GET /me and cannot loop back and forth)
+  const from = locationState?.from;
+  const loggedOut = locationState?.loggedOut === true;
 
   /**
    * Base API URL
@@ -82,14 +85,14 @@ const Login = () => {
    * True until GET /me has said whether someone is already signed in (a
    * reload or a bookmark of /login), so the page doesn't flash before moving on
    */
-  const [checking, setChecking] = useState(!isAuthenticated);
+  const [checking, setChecking] = useState(!isAuthenticated && !loggedOut);
 
   /* ============================
      Effects
   ============================ */
 
   useEffect(() => {
-    if (isAuthenticated) return;
+    if (isAuthenticated || !checking) return;
 
     let current = true;
     fetchCurrentUser()
@@ -103,7 +106,7 @@ const Login = () => {
     return () => {
       current = false;
     };
-  }, [isAuthenticated, signIn]);
+  }, [isAuthenticated, checking, signIn]);
 
   /* ============================
      Handlers
