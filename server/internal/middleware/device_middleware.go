@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,18 +14,27 @@ import (
 // DeviceCarepartnerIDKey holds the authenticated tablet's carepartner ID on request contexts.
 const DeviceCarepartnerIDKey contextKey = "deviceCarepartnerID"
 
+// UserID returns the authenticated caregiver's ID from ctx, if present.
+func UserID(ctx context.Context) (int, bool) {
+	id, ok := ctx.Value(UserIDKey).(int)
+	return id, ok && id > 0
+}
+
 // DeviceCarepartnerID returns the authenticated tablet's carepartner ID from ctx, if present.
 func DeviceCarepartnerID(ctx context.Context) (int, bool) {
 	id, ok := ctx.Value(DeviceCarepartnerIDKey).(int)
 	return id, ok && id > 0
 }
 
-// AllowsCarepartner reports whether the authenticated caller may access carepartnerID's resources.
-// Caregiver sessions are allowed (resource ownership is a separate follow-up), while a device
-// token may access only its own paired carepartner.
-func AllowsCarepartner(ctx context.Context, carepartnerID int) bool {
-	if userID, ok := ctx.Value(UserIDKey).(int); ok && userID > 0 {
-		return true
+// AllowsCarepartner reports whether the authenticated caller may access carepartnerID's
+// resources: a caregiver must own the carepartner (ownerCaregiverID > 0 && userID == ownerCaregiverID),
+// and a tablet must match its token's paired carepartner (deviceCP == carepartnerID).
+func AllowsCarepartner(ctx context.Context, carepartnerID, ownerCaregiverID int) bool {
+	if carepartnerID <= 0 {
+		return false
+	}
+	if userID, ok := UserID(ctx); ok {
+		return ownerCaregiverID > 0 && userID == ownerCaregiverID
 	}
 	deviceCP, ok := DeviceCarepartnerID(ctx)
 	return ok && deviceCP == carepartnerID
@@ -119,18 +127,6 @@ func serveWithDeviceToken(w http.ResponseWriter, r *http.Request, next http.Hand
 		log.Printf("checking device token failed: %v", err)
 		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
 		return
-	}
-
-	if raw := r.URL.Query().Get("carepartner_id"); raw != "" {
-		requestedID, err := strconv.Atoi(raw)
-		if err != nil || requestedID <= 0 {
-			http.Error(w, "invalid carepartner_id", http.StatusBadRequest)
-			return
-		}
-		if requestedID != carepartnerID {
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
-		}
 	}
 
 	ctx := context.WithValue(r.Context(), DeviceCarepartnerIDKey, carepartnerID)

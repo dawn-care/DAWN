@@ -104,18 +104,25 @@ func TestExtractBearerToken(t *testing.T) {
 }
 
 func TestAllowsCarepartner(t *testing.T) {
-	assert.False(t, AllowsCarepartner(context.Background(), 5))
+	assert.False(t, AllowsCarepartner(context.Background(), 5, 3))
 
 	cgCtx := context.WithValue(context.Background(), UserIDKey, 3)
-	assert.True(t, AllowsCarepartner(cgCtx, 5))
-	assert.True(t, AllowsCarepartner(cgCtx, 99))
+	uid, ok := UserID(cgCtx)
+	assert.True(t, ok)
+	assert.Equal(t, 3, uid)
+	assert.True(t, AllowsCarepartner(cgCtx, 5, 3))
+	assert.False(t, AllowsCarepartner(cgCtx, 5, 9))
+	assert.False(t, AllowsCarepartner(cgCtx, 5, 0))
+	assert.False(t, AllowsCarepartner(cgCtx, 0, 3))
 
 	devCtx := context.WithValue(context.Background(), DeviceCarepartnerIDKey, 5)
 	cpID, ok := DeviceCarepartnerID(devCtx)
 	assert.True(t, ok)
 	assert.Equal(t, 5, cpID)
-	assert.True(t, AllowsCarepartner(devCtx, 5))
-	assert.False(t, AllowsCarepartner(devCtx, 6))
+	assert.True(t, AllowsCarepartner(devCtx, 5, 3))
+	assert.True(t, AllowsCarepartner(devCtx, 5, 0))
+	assert.False(t, AllowsCarepartner(devCtx, 6, 3))
+	assert.False(t, AllowsCarepartner(devCtx, 0, 3))
 }
 
 /* -------------------------------------------------------
@@ -151,38 +158,16 @@ func TestRequireDevice_DatabaseErrorReturns500(t *testing.T) {
 	assert.False(t, reached)
 }
 
-func TestRequireDevice_ValidTokenAndQueryCarepartnerChecks(t *testing.T) {
-	t.Run("no carepartner_id query succeeds", func(t *testing.T) {
-		tokens := &fakeDeviceTokens{carepartnerID: 5}
-		w, reached, _, deviceCP := serveMiddleware(RequireDevice(tokens), "/api/playbacks", "Bearer tok-5", nil)
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.True(t, reached)
-		assert.Equal(t, 5, deviceCP)
-	})
+func TestRequireDevice_ValidTokenSetsContext(t *testing.T) {
+	tokens := &fakeDeviceTokens{carepartnerID: 5}
 
-	t.Run("matching carepartner_id query succeeds", func(t *testing.T) {
-		tokens := &fakeDeviceTokens{carepartnerID: 5}
-		w, reached, _, deviceCP := serveMiddleware(RequireDevice(tokens), "/api/playbacks?carepartner_id=5", "Bearer tok-5", nil)
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.True(t, reached)
-		assert.Equal(t, 5, deviceCP)
-	})
+	w, reached, userID, deviceCP := serveMiddleware(RequireDevice(tokens), "/api/playbacks", "Bearer tok-5", nil)
 
-	t.Run("mismatched carepartner_id query returns 403", func(t *testing.T) {
-		tokens := &fakeDeviceTokens{carepartnerID: 5}
-		w, reached, _, _ := serveMiddleware(RequireDevice(tokens), "/api/playbacks?carepartner_id=6", "Bearer tok-5", nil)
-		assert.Equal(t, http.StatusForbidden, w.Code)
-		assert.False(t, reached)
-	})
-
-	t.Run("invalid carepartner_id query returns 400", func(t *testing.T) {
-		for _, target := range []string{"/api/playbacks?carepartner_id=abc", "/api/playbacks?carepartner_id=0"} {
-			tokens := &fakeDeviceTokens{carepartnerID: 5}
-			w, reached, _, _ := serveMiddleware(RequireDevice(tokens), target, "Bearer tok-5", nil)
-			assert.Equal(t, http.StatusBadRequest, w.Code, target)
-			assert.False(t, reached, target)
-		}
-	})
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, reached)
+	assert.Nil(t, userID)
+	assert.Equal(t, 5, deviceCP)
+	assert.Equal(t, []string{"tok-5"}, tokens.authenticated)
 }
 
 func TestRequireDevice_QueryTokenOnlyAllowedWhenEnabled(t *testing.T) {
@@ -301,16 +286,13 @@ func TestRequireCaregiverOrDevice_SessionDBErrorDoesNotClearCookie(t *testing.T)
 func TestRequireCaregiverOrDevice_DeviceTokenAndQueryToken(t *testing.T) {
 	sessions := &fakeSessions{}
 
-	t.Run("valid device token succeeds for own carepartner and forbids another", func(t *testing.T) {
+	t.Run("valid device token sets device carepartner on context", func(t *testing.T) {
 		tokens := &fakeDeviceTokens{carepartnerID: 5}
-		w, reached, _, deviceCP := serveMiddleware(RequireCaregiverOrDevice(sessions, tokens), "/api/screen?carepartner_id=5", "Bearer tok-5", nil)
+		w, reached, userID, deviceCP := serveMiddleware(RequireCaregiverOrDevice(sessions, tokens), "/api/screen?carepartner_id=5", "Bearer tok-5", nil)
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.True(t, reached)
+		assert.Nil(t, userID)
 		assert.Equal(t, 5, deviceCP)
-
-		w, reached, _, _ = serveMiddleware(RequireCaregiverOrDevice(sessions, tokens), "/api/screen?carepartner_id=6", "Bearer tok-5", nil)
-		assert.Equal(t, http.StatusForbidden, w.Code)
-		assert.False(t, reached)
 	})
 
 	t.Run("query token only allowed on WithQueryToken variant", func(t *testing.T) {

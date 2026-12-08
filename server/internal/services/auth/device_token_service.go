@@ -82,7 +82,7 @@ func (s *deviceTokenService) IssueTx(ctx context.Context, tx DBTX, carepartnerID
 	return token, nil
 }
 
-// Activate revokes older active tokens for carepartnerID and activates the newest pending token.
+// Activate activates the newest pending token for carepartnerID and revokes any older active tokens.
 func (s *deviceTokenService) Activate(ctx context.Context, carepartnerID int) error {
 	if carepartnerID <= 0 {
 		return errors.New("invalid carepartner ID")
@@ -99,20 +99,16 @@ func (s *deviceTokenService) Activate(ctx context.Context, carepartnerID int) er
 	return tx.Commit()
 }
 
-// ActivateTx revokes older active tokens for carepartnerID and activates the newest pending token inside tx.
+// ActivateTx activates the newest pending token for carepartnerID and revokes any older active
+// tokens inside tx. If no pending token exists, it returns ErrDeviceTokenNotFound without
+// revoking any currently active token.
 func (s *deviceTokenService) ActivateTx(ctx context.Context, tx DBTX, carepartnerID int) error {
 	if carepartnerID <= 0 {
 		return errors.New("invalid carepartner ID")
 	}
 	now := s.now()
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE "DeviceToken"
-		SET revoked_at = $2
-		WHERE carepartner_id = $1 AND activated_at IS NOT NULL AND revoked_at IS NULL
-	`, carepartnerID, now); err != nil {
-		return err
-	}
-	_, err := tx.ExecContext(ctx, `
+	var activatedID int
+	err := tx.QueryRowContext(ctx, `
 		UPDATE "DeviceToken"
 		SET activated_at = $2, last_seen_at = $2
 		WHERE id = (
@@ -120,7 +116,19 @@ func (s *deviceTokenService) ActivateTx(ctx context.Context, tx DBTX, carepartne
 			WHERE carepartner_id = $1 AND activated_at IS NULL AND revoked_at IS NULL
 			ORDER BY id DESC LIMIT 1
 		)
-	`, carepartnerID, now)
+		RETURNING id
+	`, carepartnerID, now).Scan(&activatedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrDeviceTokenNotFound
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE "DeviceToken"
+		SET revoked_at = $2
+		WHERE carepartner_id = $1 AND id <> $3 AND activated_at IS NOT NULL AND revoked_at IS NULL
+	`, carepartnerID, now, activatedID)
 	return err
 }
 
