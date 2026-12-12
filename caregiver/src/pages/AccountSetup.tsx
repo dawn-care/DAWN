@@ -171,11 +171,11 @@ export default function AccountSetupPage() {
       setActiveCarePartnerId(verifyData.carepartner_id);
 
       // The code is used up now, so go on even if the refresh fails: add the new
-      // carepartner here instead (the next reload loads the real list)
+      // carepartner here instead (the next reload loads the real list).
+      // A 401 means the session ended, so send the caregiver back to /login.
+      let refreshedUser: Awaited<ReturnType<typeof fetchCurrentUser>> | undefined;
       try {
-        const refreshedUser = await fetchCurrentUser();
-        if (!refreshedUser) throw new Error("GET /me answered 401");
-        setUser(refreshedUser);
+        refreshedUser = await fetchCurrentUser();
       } catch (err) {
         console.error("Pairing worked, but refreshing the caregiver failed:", err);
         setUser((currentUser) =>
@@ -189,6 +189,14 @@ export default function AccountSetupPage() {
               }
             : currentUser
         );
+      }
+
+      if (refreshedUser === null) {
+        notifyUnauthorized();
+        return;
+      }
+      if (refreshedUser) {
+        setUser(refreshedUser);
       }
 
       // Pairing succeeded

@@ -88,7 +88,19 @@ func requireDevice(tokens auth.DeviceTokenService, allowQueryToken bool) func(ht
 func requireCaregiverOrDevice(sessions auth.SessionService, tokens auth.DeviceTokenService, allowQueryToken bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// Check an explicit device token before ambient cookies so a localhost caregiver
+			// cookie never shadows a tablet's Bearer token during local development.
+			if token := ExtractBearerToken(r, allowQueryToken); token != "" {
+				authenticateDeviceToken(w, r, next, tokens, token)
+				return
+			}
+
 			if cookie, err := r.Cookie(SessionCookieName); err == nil {
+				if cookie.Value == "" {
+					ClearSessionCookie(w)
+					http.Error(w, "Unauthorized", http.StatusUnauthorized)
+					return
+				}
 				session, err := sessions.Validate(r.Context(), cookie.Value)
 				if err == nil {
 					if session.Refreshed {
@@ -106,7 +118,7 @@ func requireCaregiverOrDevice(sessions auth.SessionService, tokens auth.DeviceTo
 				ClearSessionCookie(w)
 			}
 
-			serveWithDeviceToken(w, r, next, tokens, allowQueryToken)
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		})
 	}
 }
@@ -117,7 +129,10 @@ func serveWithDeviceToken(w http.ResponseWriter, r *http.Request, next http.Hand
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
 		return
 	}
+	authenticateDeviceToken(w, r, next, tokens, token)
+}
 
+func authenticateDeviceToken(w http.ResponseWriter, r *http.Request, next http.Handler, tokens auth.DeviceTokenService, token string) {
 	carepartnerID, err := tokens.Authenticate(r.Context(), token)
 	if errors.Is(err, auth.ErrDeviceTokenNotFound) {
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)

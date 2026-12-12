@@ -20,6 +20,11 @@ CREATE TABLE "DeviceToken" (
 -- Revoking or activating tokens for one carepartner
 CREATE INDEX "DeviceToken_carepartner_id_idx" ON "DeviceToken" ("carepartner_id");
 
+-- At most one active (activated and unrevoked) device token per carepartner
+CREATE UNIQUE INDEX "DeviceToken_one_active_per_carepartner_idx"
+  ON "DeviceToken" ("carepartner_id")
+  WHERE "activated_at" IS NOT NULL AND "revoked_at" IS NULL;
+
 -- +goose Down
 
 DROP TABLE "DeviceToken";

@@ -198,7 +198,7 @@ func TestRequireCaregiverOrDevice_NoCredentials(t *testing.T) {
 	assert.Empty(t, tokens.authenticated)
 }
 
-func TestRequireCaregiverOrDevice_ValidSessionRenewsAndAllowsAnyCarepartner(t *testing.T) {
+func TestRequireCaregiverOrDevice_ValidSessionRenewsAndSetsUserContext(t *testing.T) {
 	t.Setenv("RUN_MODE", "production")
 	sessions := &fakeSessions{session: auth.ValidatedSession{
 		UserID:    7,
@@ -224,10 +224,29 @@ func TestRequireCaregiverOrDevice_ValidSessionRenewsAndAllowsAnyCarepartner(t *t
 	assert.Equal(t, "cookie-token", cookies[0].Value)
 }
 
-func TestRequireCaregiverOrDevice_ExpiredSessionClearsCookieAndFallsBackToDevice(t *testing.T) {
+func TestRequireCaregiverOrDevice_ExplicitDeviceTokenTakesPrecedenceOverCookie(t *testing.T) {
+	sessions := &fakeSessions{session: auth.ValidatedSession{UserID: 7}}
+	tokens := &fakeDeviceTokens{carepartnerID: 5}
+
+	w, reached, userID, deviceCP := serveMiddleware(
+		RequireCaregiverOrDevice(sessions, tokens),
+		"/api/screen?carepartner_id=5",
+		"Bearer tok-5",
+		sessionCookieFor("ambient-cookie"),
+	)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, reached)
+	assert.Nil(t, userID)
+	assert.Equal(t, 5, deviceCP)
+	assert.Empty(t, sessions.validated)
+	assert.Equal(t, []string{"tok-5"}, tokens.authenticated)
+}
+
+func TestRequireCaregiverOrDevice_InvalidOrEmptySessionCookieCleared(t *testing.T) {
 	t.Setenv("RUN_MODE", "production")
 
-	t.Run("without device token returns 401 and clears cookie", func(t *testing.T) {
+	t.Run("expired session without device token returns 401 and clears cookie", func(t *testing.T) {
 		sessions := &fakeSessions{err: auth.ErrSessionExpired}
 		tokens := &fakeDeviceTokens{}
 
@@ -245,21 +264,20 @@ func TestRequireCaregiverOrDevice_ExpiredSessionClearsCookieAndFallsBackToDevice
 		assert.Less(t, cookies[0].MaxAge, 0)
 	})
 
-	t.Run("with valid device token clears stale cookie and succeeds as device", func(t *testing.T) {
-		sessions := &fakeSessions{err: auth.ErrSessionNotFound}
-		tokens := &fakeDeviceTokens{carepartnerID: 5}
+	t.Run("empty session cookie returns 401 and clears cookie without DB lookup", func(t *testing.T) {
+		sessions := &fakeSessions{}
+		tokens := &fakeDeviceTokens{}
 
-		w, reached, userID, deviceCP := serveMiddleware(
+		w, reached, _, _ := serveMiddleware(
 			RequireCaregiverOrDevice(sessions, tokens),
 			"/api/screen?carepartner_id=5",
-			"Bearer tok-5",
-			sessionCookieFor("stale-token"),
+			"",
+			sessionCookieFor(""),
 		)
 
-		assert.Equal(t, http.StatusOK, w.Code)
-		assert.True(t, reached)
-		assert.Nil(t, userID)
-		assert.Equal(t, 5, deviceCP)
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+		assert.False(t, reached)
+		assert.Empty(t, sessions.validated)
 		cookies := w.Result().Cookies()
 		require.Len(t, cookies, 1)
 		assert.Less(t, cookies[0].MaxAge, 0)
@@ -273,7 +291,7 @@ func TestRequireCaregiverOrDevice_SessionDBErrorDoesNotClearCookie(t *testing.T)
 	w, reached, _, _ := serveMiddleware(
 		RequireCaregiverOrDevice(sessions, tokens),
 		"/api/screen?carepartner_id=5",
-		"Bearer tok-5",
+		"",
 		sessionCookieFor("cookie-token"),
 	)
 

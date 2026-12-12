@@ -16,6 +16,9 @@ import type { User } from "./AuthContext";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
+/** Unique to this browser page load; resets on F5 so reload recovery on /login still calls GET /me */
+export const PAGE_LOAD_ID = Math.random().toString(36);
+
 type UnauthorizedListener = () => void;
 const unauthorizedListeners = new Set<UnauthorizedListener>();
 
@@ -90,6 +93,6 @@ export function useLogout(): () => Promise<void> {
     setIsAuthenticated(false);
     setUser(null);
     setActiveCarePartnerId(null);
-    navigate("/login");
+    navigate("/login", { state: { loggedOutIn: PAGE_LOAD_ID } });
   };
 }

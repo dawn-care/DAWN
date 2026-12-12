@@ -19,7 +19,7 @@ import { useEffect, useState } from "react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { FOCUS_RING } from "./ui/styles";
 import { useAuth } from "../context/AuthContext";
-import { fetchCurrentUser, onUnauthorized, useSignIn } from "../context/session";
+import { fetchCurrentUser, onUnauthorized, PAGE_LOAD_ID, useSignIn } from "../context/session";
 
 export default function RequireLogin() {
   const { isAuthenticated, setIsAuthenticated, setUser } = useAuth();
@@ -61,7 +61,13 @@ export default function RequireLogin() {
 
   if (isAuthenticated) return <Outlet />;
   if (answer === "loggedOut") {
-    return <Navigate to="/login" replace state={{ from: location.pathname + location.search + location.hash, loggedOut: true }} />;
+    return (
+      <Navigate
+        to="/login"
+        replace
+        state={{ from: location.pathname + location.search + location.hash, loggedOutIn: PAGE_LOAD_ID }}
+      />
+    );
   }
   if (answer === "failed") {
     return (

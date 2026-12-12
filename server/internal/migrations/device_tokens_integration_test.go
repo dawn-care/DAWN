@@ -71,6 +71,25 @@ func TestDeviceTokensMigrationIntegration(t *testing.T) {
 		require.Error(t, err)
 	})
 
+	t.Run("allows at most one active token per carepartner", func(t *testing.T) {
+		id := newCarepartnerForTokenTest(t, db)
+		// Multiple pending tokens for the same carepartner are allowed.
+		_, err := db.Exec(`INSERT INTO "DeviceToken" (carepartner_id, token_hash) VALUES ($1, 'dt-pending-1'), ($1, 'dt-pending-2')`, id)
+		require.NoError(t, err)
+
+		// One active token succeeds; a second active unrevoked token is rejected.
+		_, err = db.Exec(`INSERT INTO "DeviceToken" (carepartner_id, token_hash, activated_at) VALUES ($1, 'dt-active-1', now())`, id)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO "DeviceToken" (carepartner_id, token_hash, activated_at) VALUES ($1, 'dt-active-2', now())`, id)
+		require.Error(t, err)
+
+		// Once the first active token is revoked, a new active token succeeds.
+		_, err = db.Exec(`UPDATE "DeviceToken" SET revoked_at = now() WHERE token_hash = 'dt-active-1'`)
+		require.NoError(t, err)
+		_, err = db.Exec(`INSERT INTO "DeviceToken" (carepartner_id, token_hash, activated_at) VALUES ($1, 'dt-active-2', now())`, id)
+		require.NoError(t, err)
+	})
+
 	t.Run("down drops the table and up restores it", func(t *testing.T) {
 		_, err := db.Exec(down)
 		require.NoError(t, err)
@@ -110,8 +129,12 @@ func requireDeviceTokenShape(t *testing.T, db *sql.DB) {
 
 	var indexes int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema()
-		AND tablename = 'DeviceToken' AND indexname IN ('DeviceToken_carepartner_id_idx', 'DeviceToken_token_hash_key')`).Scan(&indexes))
-	require.Equal(t, 2, indexes, "lookups by carepartner and by token hash need their indexes")
+		AND tablename = 'DeviceToken' AND indexname IN (
+			'DeviceToken_carepartner_id_idx',
+			'DeviceToken_token_hash_key',
+			'DeviceToken_one_active_per_carepartner_idx'
+		)`).Scan(&indexes))
+	require.Equal(t, 3, indexes, "lookups by carepartner, token hash, and single-active constraint need their indexes")
 }
 
 func newCarepartnerForTokenTest(t *testing.T, db *sql.DB) int {

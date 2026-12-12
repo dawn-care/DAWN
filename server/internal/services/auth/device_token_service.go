@@ -55,7 +55,7 @@ func generateDeviceToken() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return base64.URLEncoding.EncodeToString(b), nil
+	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
 // Issue creates a new pending (unactivated) device token for carepartnerID and returns the raw token.
@@ -99,36 +99,39 @@ func (s *deviceTokenService) Activate(ctx context.Context, carepartnerID int) er
 	return tx.Commit()
 }
 
-// ActivateTx activates the newest pending token for carepartnerID and revokes any older active
-// tokens inside tx. If no pending token exists, it returns ErrDeviceTokenNotFound without
-// revoking any currently active token.
+// ActivateTx locks and activates the newest pending token for carepartnerID, revoking all other
+// unrevoked tokens (both previously active and superseded pending) inside tx. If no pending token
+// exists, it returns ErrDeviceTokenNotFound without revoking any active token.
 func (s *deviceTokenService) ActivateTx(ctx context.Context, tx DBTX, carepartnerID int) error {
 	if carepartnerID <= 0 {
 		return errors.New("invalid carepartner ID")
 	}
 	now := s.now()
-	var activatedID int
+	var tokenID int
 	err := tx.QueryRowContext(ctx, `
-		UPDATE "DeviceToken"
-		SET activated_at = $2, last_seen_at = $2
-		WHERE id = (
-			SELECT id FROM "DeviceToken"
-			WHERE carepartner_id = $1 AND activated_at IS NULL AND revoked_at IS NULL
-			ORDER BY id DESC LIMIT 1
-		)
-		RETURNING id
-	`, carepartnerID, now).Scan(&activatedID)
+		SELECT id FROM "DeviceToken"
+		WHERE carepartner_id = $1 AND activated_at IS NULL AND revoked_at IS NULL
+		ORDER BY id DESC LIMIT 1
+		FOR UPDATE
+	`, carepartnerID).Scan(&tokenID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrDeviceTokenNotFound
 	}
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE "DeviceToken"
 		SET revoked_at = $2
-		WHERE carepartner_id = $1 AND id <> $3 AND activated_at IS NOT NULL AND revoked_at IS NULL
-	`, carepartnerID, now, activatedID)
+		WHERE carepartner_id = $1 AND id <> $3 AND revoked_at IS NULL
+	`, carepartnerID, now, tokenID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `
+		UPDATE "DeviceToken"
+		SET activated_at = $2, last_seen_at = $2
+		WHERE id = $1
+	`, tokenID, now)
 	return err
 }
 

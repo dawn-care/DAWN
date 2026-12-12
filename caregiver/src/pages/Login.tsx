@@ -26,7 +26,7 @@ import { useEffect, useState } from "react";
 import { Calendar, Image, Monitor, Users } from "lucide-react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { fetchCurrentUser, pathAfterLogin, useSignIn } from "../context/session";
+import { fetchCurrentUser, PAGE_LOAD_ID, pathAfterLogin, useSignIn } from "../context/session";
 import EmailSignIn from "../login/EmailSignIn";
 
 const FEATURES = [
@@ -56,11 +56,11 @@ const Login = () => {
 
   const { isAuthenticated, user } = useAuth();
   const signIn = useSignIn();
-  const locationState = useLocation().state as { from?: string; loggedOut?: boolean } | null;
-  // RequireLogin sends the page the caregiver was trying to open (and loggedOut: true
-  // after a 401, so Login skips re-checking GET /me and cannot loop back and forth)
+  const locationState = useLocation().state as { from?: string; loggedOutIn?: string } | null;
+  // RequireLogin and useLogout tag redirects with PAGE_LOAD_ID so Login skips a redundant
+  // GET /me on SPA navigation without persisting across full browser reloads (F5).
   const from = locationState?.from;
-  const loggedOut = locationState?.loggedOut === true;
+  const loggedOut = locationState?.loggedOutIn === PAGE_LOAD_ID;
 
   /**
    * Base API URL
