@@ -24,13 +24,13 @@ func setupDeviceTokenService(t *testing.T) (*deviceTokenService, sqlmock.Sqlmock
 }
 
 const (
-	insertDeviceToken    = `INSERT INTO "DeviceToken" (carepartner_id, token_hash, created_at) VALUES ($1, $2, $3)`
-	selectPendingToken   = `SELECT id FROM "DeviceToken" WHERE carepartner_id = $1 AND activated_at IS NULL AND revoked_at IS NULL ORDER BY id DESC LIMIT 1 FOR UPDATE`
+	insertDeviceToken    = `INSERT INTO "DeviceToken" (carepartner_id, token_hash, created_at) VALUES ($1, $2, $3) RETURNING id`
+	selectPendingToken   = `SELECT carepartner_id FROM "DeviceToken" WHERE id = $1 AND activated_at IS NULL AND revoked_at IS NULL FOR UPDATE`
 	revokeOtherTokens    = `UPDATE "DeviceToken" SET revoked_at = $2 WHERE carepartner_id = $1 AND id <> $3 AND revoked_at IS NULL`
 	activateTokenByID    = `UPDATE "DeviceToken" SET activated_at = $2, last_seen_at = $2 WHERE id = $1`
 	selectActiveToken    = `SELECT carepartner_id, last_seen_at FROM "DeviceToken" WHERE token_hash = $1 AND activated_at IS NOT NULL AND revoked_at IS NULL`
 	touchDeviceToken     = `UPDATE "DeviceToken" SET last_seen_at = $2 WHERE token_hash = $1 AND activated_at IS NOT NULL AND revoked_at IS NULL`
-	selectUnrevokedToken = `SELECT carepartner_id, activated_at IS NOT NULL FROM "DeviceToken" WHERE token_hash = $1 AND revoked_at IS NULL`
+	selectUnrevokedToken = `SELECT id, carepartner_id, activated_at IS NOT NULL FROM "DeviceToken" WHERE token_hash = $1 AND revoked_at IS NULL`
 	revokeAllForCP       = `UPDATE "DeviceToken" SET revoked_at = $2 WHERE carepartner_id = $1 AND revoked_at IS NULL`
 )
 
@@ -51,13 +51,14 @@ func TestGenerateDeviceToken_IsRandomAndLongEnough(t *testing.T) {
 func TestDeviceTokenIssue_StoresOnlyHash(t *testing.T) {
 	svc, mock := setupDeviceTokenService(t)
 	stored := &captureArg{}
-	mock.ExpectExec(exactly(insertDeviceToken)).
+	mock.ExpectQuery(exactly(insertDeviceToken)).
 		WithArgs(12, stored, testNow).
-		WillReturnResult(sqlmock.NewResult(1, 1))
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
 
-	token, err := svc.Issue(context.Background(), 12)
+	id, token, err := svc.Issue(context.Background(), 12)
 
 	require.NoError(t, err)
+	assert.Equal(t, 42, id)
 	assert.NotEmpty(t, token)
 	assert.Equal(t, hashToken(token), stored.value)
 	assert.NotEqual(t, token, stored.value)
@@ -67,31 +68,33 @@ func TestDeviceTokenIssue_StoresOnlyHash(t *testing.T) {
 func TestDeviceTokenIssue_InvalidCarepartnerID(t *testing.T) {
 	svc, mock := setupDeviceTokenService(t)
 
-	token, err := svc.Issue(context.Background(), 0)
+	id, token, err := svc.Issue(context.Background(), 0)
 
 	assert.Error(t, err)
+	assert.Zero(t, id)
 	assert.Empty(t, token)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestDeviceTokenIssue_DBError(t *testing.T) {
 	svc, mock := setupDeviceTokenService(t)
-	mock.ExpectExec(exactly(insertDeviceToken)).WillReturnError(errors.New("db down"))
+	mock.ExpectQuery(exactly(insertDeviceToken)).WillReturnError(errors.New("db down"))
 
-	token, err := svc.Issue(context.Background(), 12)
+	id, token, err := svc.Issue(context.Background(), 12)
 
 	assert.Error(t, err)
+	assert.Zero(t, id)
 	assert.Empty(t, token)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestDeviceTokenActivate_RevokesPreviousAndActivatesPending(t *testing.T) {
+func TestDeviceTokenActivate_RevokesOthersAndActivatesExactToken(t *testing.T) {
 	svc, mock := setupDeviceTokenService(t)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(exactly(selectPendingToken)).
-		WithArgs(12).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+		WithArgs(42).
+		WillReturnRows(sqlmock.NewRows([]string{"carepartner_id"}).AddRow(12))
 	mock.ExpectExec(exactly(revokeOtherTokens)).
 		WithArgs(12, testNow, 42).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -100,28 +103,28 @@ func TestDeviceTokenActivate_RevokesPreviousAndActivatesPending(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	err := svc.Activate(context.Background(), 12)
+	err := svc.Activate(context.Background(), 42)
 
 	require.NoError(t, err)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestDeviceTokenActivate_NoPendingTokenDoesNotRevokeActive(t *testing.T) {
+func TestDeviceTokenActivate_MissingPendingTokenDoesNotRevokeOthers(t *testing.T) {
 	svc, mock := setupDeviceTokenService(t)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(exactly(selectPendingToken)).
-		WithArgs(12).
+		WithArgs(42).
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()
 
-	err := svc.Activate(context.Background(), 12)
+	err := svc.Activate(context.Background(), 42)
 
 	assert.ErrorIs(t, err, ErrDeviceTokenNotFound)
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestDeviceTokenActivate_InvalidCarepartnerID(t *testing.T) {
+func TestDeviceTokenActivate_InvalidTokenID(t *testing.T) {
 	svc, mock := setupDeviceTokenService(t)
 
 	err := svc.Activate(context.Background(), -1)
@@ -135,8 +138,8 @@ func TestDeviceTokenActivate_RollsBackOnError(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(exactly(selectPendingToken)).
-		WithArgs(12).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(42))
+		WithArgs(42).
+		WillReturnRows(sqlmock.NewRows([]string{"carepartner_id"}).AddRow(12))
 	mock.ExpectExec(exactly(revokeOtherTokens)).
 		WithArgs(12, testNow, 42).
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -145,7 +148,7 @@ func TestDeviceTokenActivate_RollsBackOnError(t *testing.T) {
 		WillReturnError(errors.New("db down"))
 	mock.ExpectRollback()
 
-	err := svc.Activate(context.Background(), 12)
+	err := svc.Activate(context.Background(), 42)
 
 	assert.Error(t, err)
 	assert.NoError(t, mock.ExpectationsWereMet())
@@ -257,17 +260,17 @@ func TestDeviceTokenFindByToken(t *testing.T) {
 
 	mock.ExpectQuery(exactly(selectUnrevokedToken)).
 		WithArgs(hashToken("pending-tok")).
-		WillReturnRows(sqlmock.NewRows([]string{"carepartner_id", "activated"}).AddRow(9, false))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "carepartner_id", "activated"}).AddRow(101, 9, false))
 	st, err := svc.FindByToken(context.Background(), "pending-tok")
 	require.NoError(t, err)
-	assert.Equal(t, DeviceTokenStatus{CarepartnerID: 9, Activated: false}, st)
+	assert.Equal(t, DeviceTokenStatus{ID: 101, CarepartnerID: 9, Activated: false}, st)
 
 	mock.ExpectQuery(exactly(selectUnrevokedToken)).
 		WithArgs(hashToken("active-tok")).
-		WillReturnRows(sqlmock.NewRows([]string{"carepartner_id", "activated"}).AddRow(9, true))
+		WillReturnRows(sqlmock.NewRows([]string{"id", "carepartner_id", "activated"}).AddRow(102, 9, true))
 	st, err = svc.FindByToken(context.Background(), "active-tok")
 	require.NoError(t, err)
-	assert.Equal(t, DeviceTokenStatus{CarepartnerID: 9, Activated: true}, st)
+	assert.Equal(t, DeviceTokenStatus{ID: 102, CarepartnerID: 9, Activated: true}, st)
 
 	mock.ExpectQuery(exactly(selectUnrevokedToken)).WillReturnError(sql.ErrNoRows)
 	_, err = svc.FindByToken(context.Background(), "revoked-tok")

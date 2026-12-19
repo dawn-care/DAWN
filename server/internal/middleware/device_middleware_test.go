@@ -24,12 +24,12 @@ type fakeDeviceTokens struct {
 	authenticated []string
 }
 
-func (f *fakeDeviceTokens) Issue(context.Context, int) (string, error) {
-	return "", errors.New("not used by the middleware")
+func (f *fakeDeviceTokens) Issue(context.Context, int) (int, string, error) {
+	return 0, "", errors.New("not used by the middleware")
 }
 
-func (f *fakeDeviceTokens) IssueTx(context.Context, auth.DBTX, int) (string, error) {
-	return "", errors.New("not used by the middleware")
+func (f *fakeDeviceTokens) IssueTx(context.Context, auth.DBTX, int) (int, string, error) {
+	return 0, "", errors.New("not used by the middleware")
 }
 
 func (f *fakeDeviceTokens) Activate(context.Context, int) error {

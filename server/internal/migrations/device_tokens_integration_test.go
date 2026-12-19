@@ -90,6 +90,38 @@ func TestDeviceTokensMigrationIntegration(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("DevicePairing.device_token_id references DeviceToken and clears on delete", func(t *testing.T) {
+		id := newCarepartnerForTokenTest(t, db)
+		var tokenID int
+		require.NoError(t, db.QueryRow(
+			`INSERT INTO "DeviceToken" (carepartner_id, token_hash) VALUES ($1, 'dt-hash-paired') RETURNING id`,
+			id,
+		).Scan(&tokenID))
+
+		// Valid token ID succeeds.
+		var pairingID int
+		require.NoError(t, db.QueryRow(
+			`INSERT INTO "DevicePairing" (carepartner_id, pairing_code, expires_at, device_token_id)
+			 VALUES ($1, 'DTPAIR', now() + interval '10 minutes', $2) RETURNING id`,
+			id, tokenID,
+		).Scan(&pairingID))
+
+		// Non-existent token ID is rejected by the foreign key.
+		_, err := db.Exec(
+			`INSERT INTO "DevicePairing" (carepartner_id, pairing_code, expires_at, device_token_id)
+			 VALUES ($1, 'DTBAD1', now() + interval '10 minutes', -1)`,
+			id,
+		)
+		require.Error(t, err)
+
+		// Deleting the DeviceToken sets DevicePairing.device_token_id to NULL.
+		_, err = db.Exec(`DELETE FROM "DeviceToken" WHERE id = $1`, tokenID)
+		require.NoError(t, err)
+		var after sql.NullInt64
+		require.NoError(t, db.QueryRow(`SELECT device_token_id FROM "DevicePairing" WHERE id = $1`, pairingID).Scan(&after))
+		require.False(t, after.Valid)
+	})
+
 	t.Run("down drops the table and up restores it", func(t *testing.T) {
 		_, err := db.Exec(down)
 		require.NoError(t, err)
@@ -97,6 +129,10 @@ func TestDeviceTokensMigrationIntegration(t *testing.T) {
 		require.NoError(t, db.QueryRow(`SELECT count(*) FROM information_schema.tables
 			WHERE table_schema = $1 AND table_name = 'DeviceToken'`, schema).Scan(&tables))
 		require.Equal(t, 0, tables)
+		var cols int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM information_schema.columns
+			WHERE table_schema = $1 AND table_name = 'DevicePairing' AND column_name = 'device_token_id'`, schema).Scan(&cols))
+		require.Equal(t, 0, cols)
 
 		_, err = db.Exec(up)
 		require.NoError(t, err)
@@ -135,6 +171,12 @@ func requireDeviceTokenShape(t *testing.T, db *sql.DB) {
 			'DeviceToken_one_active_per_carepartner_idx'
 		)`).Scan(&indexes))
 	require.Equal(t, 3, indexes, "lookups by carepartner, token hash, and single-active constraint need their indexes")
+
+	var dataType, nullable string
+	require.NoError(t, db.QueryRow(`SELECT data_type, is_nullable FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'DevicePairing' AND column_name = 'device_token_id'`).
+		Scan(&dataType, &nullable))
+	require.Equal(t, "integer/YES", dataType+"/"+nullable)
 }
 
 func newCarepartnerForTokenTest(t *testing.T, db *sql.DB) int {

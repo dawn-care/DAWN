@@ -25,6 +25,12 @@ CREATE UNIQUE INDEX "DeviceToken_one_active_per_carepartner_idx"
   ON "DeviceToken" ("carepartner_id")
   WHERE "activated_at" IS NOT NULL AND "revoked_at" IS NULL;
 
+-- Link each pairing code to the specific pending device token issued with it so
+-- verifying a code activates only that tablet's token.
+ALTER TABLE "DevicePairing"
+  ADD COLUMN "device_token_id" integer REFERENCES "DeviceToken" ("id") ON DELETE SET NULL;
+
 -- +goose Down
 
+ALTER TABLE "DevicePairing" DROP COLUMN "device_token_id";
 DROP TABLE "DeviceToken";

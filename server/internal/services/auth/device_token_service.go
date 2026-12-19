@@ -25,16 +25,17 @@ type DBTX interface {
 
 // DeviceTokenStatus describes an unrevoked device token and whether pairing has activated it.
 type DeviceTokenStatus struct {
+	ID            int
 	CarepartnerID int
 	Activated     bool
 }
 
 // DeviceTokenService manages secret authentication tokens issued to carepartner tablets (#318).
 type DeviceTokenService interface {
-	Issue(ctx context.Context, carepartnerID int) (string, error)
-	IssueTx(ctx context.Context, tx DBTX, carepartnerID int) (string, error)
-	Activate(ctx context.Context, carepartnerID int) error
-	ActivateTx(ctx context.Context, tx DBTX, carepartnerID int) error
+	Issue(ctx context.Context, carepartnerID int) (int, string, error)
+	IssueTx(ctx context.Context, tx DBTX, carepartnerID int) (int, string, error)
+	Activate(ctx context.Context, tokenID int) error
+	ActivateTx(ctx context.Context, tx DBTX, tokenID int) error
 	Authenticate(ctx context.Context, token string) (int, error)
 	FindByToken(ctx context.Context, token string) (DeviceTokenStatus, error)
 	RevokeForCarepartner(ctx context.Context, carepartnerID int) error
@@ -58,34 +59,36 @@ func generateDeviceToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// Issue creates a new pending (unactivated) device token for carepartnerID and returns the raw token.
-func (s *deviceTokenService) Issue(ctx context.Context, carepartnerID int) (string, error) {
+// Issue creates a new pending (unactivated) device token for carepartnerID and returns its ID and raw token.
+func (s *deviceTokenService) Issue(ctx context.Context, carepartnerID int) (int, string, error) {
 	return s.IssueTx(ctx, s.db, carepartnerID)
 }
 
-// IssueTx creates a new pending (unactivated) device token inside tx and returns the raw token.
-func (s *deviceTokenService) IssueTx(ctx context.Context, tx DBTX, carepartnerID int) (string, error) {
+// IssueTx creates a new pending (unactivated) device token inside tx and returns its ID and raw token.
+func (s *deviceTokenService) IssueTx(ctx context.Context, tx DBTX, carepartnerID int) (int, string, error) {
 	if carepartnerID <= 0 {
-		return "", errors.New("invalid carepartner ID")
+		return 0, "", errors.New("invalid carepartner ID")
 	}
 	token, err := generateDeviceToken()
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
-	_, err = tx.ExecContext(ctx, `
+	var id int
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO "DeviceToken" (carepartner_id, token_hash, created_at)
 		VALUES ($1, $2, $3)
-	`, carepartnerID, hashToken(token), s.now())
+		RETURNING id
+	`, carepartnerID, hashToken(token), s.now()).Scan(&id)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
-	return token, nil
+	return id, token, nil
 }
 
-// Activate activates the newest pending token for carepartnerID and revokes any older active tokens.
-func (s *deviceTokenService) Activate(ctx context.Context, carepartnerID int) error {
-	if carepartnerID <= 0 {
-		return errors.New("invalid carepartner ID")
+// Activate activates the pending token identified by tokenID and revokes all other unrevoked tokens for its carepartner.
+func (s *deviceTokenService) Activate(ctx context.Context, tokenID int) error {
+	if tokenID <= 0 {
+		return errors.New("invalid device token ID")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -93,27 +96,27 @@ func (s *deviceTokenService) Activate(ctx context.Context, carepartnerID int) er
 	}
 	defer tx.Rollback()
 
-	if err := s.ActivateTx(ctx, tx, carepartnerID); err != nil {
+	if err := s.ActivateTx(ctx, tx, tokenID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// ActivateTx locks and activates the newest pending token for carepartnerID, revoking all other
-// unrevoked tokens (both previously active and superseded pending) inside tx. If no pending token
-// exists, it returns ErrDeviceTokenNotFound without revoking any active token.
-func (s *deviceTokenService) ActivateTx(ctx context.Context, tx DBTX, carepartnerID int) error {
-	if carepartnerID <= 0 {
-		return errors.New("invalid carepartner ID")
+// ActivateTx locks and activates the specific pending token identified by tokenID, revoking all
+// other unrevoked tokens (both previously active and superseded pending) for that carepartner
+// inside tx. If tokenID is not an unactivated, unrevoked token, it returns ErrDeviceTokenNotFound
+// without revoking any token.
+func (s *deviceTokenService) ActivateTx(ctx context.Context, tx DBTX, tokenID int) error {
+	if tokenID <= 0 {
+		return errors.New("invalid device token ID")
 	}
 	now := s.now()
-	var tokenID int
+	var carepartnerID int
 	err := tx.QueryRowContext(ctx, `
-		SELECT id FROM "DeviceToken"
-		WHERE carepartner_id = $1 AND activated_at IS NULL AND revoked_at IS NULL
-		ORDER BY id DESC LIMIT 1
+		SELECT carepartner_id FROM "DeviceToken"
+		WHERE id = $1 AND activated_at IS NULL AND revoked_at IS NULL
 		FOR UPDATE
-	`, carepartnerID).Scan(&tokenID)
+	`, tokenID).Scan(&carepartnerID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrDeviceTokenNotFound
 	}
@@ -185,10 +188,10 @@ func (s *deviceTokenService) FindByToken(ctx context.Context, token string) (Dev
 	}
 	var status DeviceTokenStatus
 	err := s.db.QueryRowContext(ctx, `
-		SELECT carepartner_id, activated_at IS NOT NULL
+		SELECT id, carepartner_id, activated_at IS NOT NULL
 		FROM "DeviceToken"
 		WHERE token_hash = $1 AND revoked_at IS NULL
-	`, hashToken(token)).Scan(&status.CarepartnerID, &status.Activated)
+	`, hashToken(token)).Scan(&status.ID, &status.CarepartnerID, &status.Activated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeviceTokenStatus{}, ErrDeviceTokenNotFound
 	}
