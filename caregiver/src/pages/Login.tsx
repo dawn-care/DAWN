@@ -26,7 +26,7 @@ import { useEffect, useState } from "react";
 import { Calendar, Image, Monitor, Users } from "lucide-react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { fetchCurrentUser, pathAfterLogin, useSignIn } from "../context/session";
+import { fetchCurrentUser, PAGE_LOAD_ID, pathAfterLogin, useSignIn } from "../context/session";
 import EmailSignIn from "../login/EmailSignIn";
 
 const FEATURES = [
@@ -56,8 +56,11 @@ const Login = () => {
 
   const { isAuthenticated, user } = useAuth();
   const signIn = useSignIn();
-  // RequireLogin sends the page the caregiver was trying to open
-  const from = (useLocation().state as { from?: string } | null)?.from;
+  const locationState = useLocation().state as { from?: string; loggedOutIn?: string } | null;
+  // RequireLogin and useLogout tag redirects with PAGE_LOAD_ID so Login skips a redundant
+  // GET /me on SPA navigation without persisting across full browser reloads (F5).
+  const from = locationState?.from;
+  const loggedOut = locationState?.loggedOutIn === PAGE_LOAD_ID;
 
   /**
    * Base API URL
@@ -82,14 +85,14 @@ const Login = () => {
    * True until GET /me has said whether someone is already signed in (a
    * reload or a bookmark of /login), so the page doesn't flash before moving on
    */
-  const [checking, setChecking] = useState(!isAuthenticated);
+  const [checking, setChecking] = useState(!isAuthenticated && !loggedOut);
 
   /* ============================
      Effects
   ============================ */
 
   useEffect(() => {
-    if (isAuthenticated) return;
+    if (isAuthenticated || !checking) return;
 
     let current = true;
     fetchCurrentUser()
@@ -103,7 +106,7 @@ const Login = () => {
     return () => {
       current = false;
     };
-  }, [isAuthenticated, signIn]);
+  }, [isAuthenticated, checking, signIn]);
 
   /* ============================
      Handlers
