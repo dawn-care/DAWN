@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	playback "server/internal/models/playback"
 	"server/internal/realtime"
 	playbackSvc "server/internal/services/playback"
@@ -44,6 +45,9 @@ func (c *PlaybackController) PlayHandler(w http.ResponseWriter, r *http.Request)
 	if !decodeRequest(w, r, &req) {
 		return
 	}
+	if req.CarepartnerID > 0 && !mw.CheckCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+		return
+	}
 	p, err := c.Service.RequestStaffPlay(r.Context(), req.CarepartnerID, req.MediaID)
 	if err != nil {
 		writeServiceError(w, err)
@@ -78,6 +82,9 @@ func (c *PlaybackController) StopHandler(w http.ResponseWriter, r *http.Request)
 	}
 	var req StopRequest
 	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if req.CarepartnerID > 0 && !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
 		return
 	}
 	p, outcome, err := c.Service.RequestStop(r.Context(), id, req.CarepartnerID)

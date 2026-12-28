@@ -328,9 +328,10 @@ func TestUpdateCaregiver_EmptyName(t *testing.T) {
 ------------------------------------------------------- */
 
 var (
-	deletePairingsSQL  = regexp.QuoteMeta(`DELETE FROM "DevicePairing"`)
-	unpairSQL          = regexp.QuoteMeta(`UPDATE "Carepartner" SET caregiver_id = NULL WHERE caregiver_id = $1;`)
-	deleteCaregiverSQL = regexp.QuoteMeta(`DELETE FROM "Caregiver" WHERE id = $1;`)
+	deletePairingsSQL     = regexp.QuoteMeta(`DELETE FROM "DevicePairing"`)
+	revokeDeviceTokensSQL = regexp.QuoteMeta(`UPDATE "DeviceToken"`)
+	unpairSQL             = regexp.QuoteMeta(`UPDATE "Carepartner" SET caregiver_id = NULL WHERE caregiver_id = $1;`)
+	deleteCaregiverSQL    = regexp.QuoteMeta(`DELETE FROM "Caregiver" WHERE id = $1;`)
 )
 
 func TestDeleteCaregiver_UnpairsCarepartnersFirst(t *testing.T) {
@@ -341,6 +342,7 @@ func TestDeleteCaregiver_UnpairsCarepartnersFirst(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec(deletePairingsSQL).WithArgs(5).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(revokeDeviceTokensSQL).WithArgs(5).WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectExec(unpairSQL).WithArgs(5).WillReturnResult(sqlmock.NewResult(0, 2))
 	mock.ExpectExec(deleteCaregiverSQL).WithArgs(5).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
@@ -369,6 +371,7 @@ func TestDeleteCaregiver_UnpairError_DoesNotDelete(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec(deletePairingsSQL).WithArgs(10).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(revokeDeviceTokensSQL).WithArgs(10).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(unpairSQL).WithArgs(10).WillReturnError(sqlmock.ErrCancelled)
 	mock.ExpectRollback()
 
@@ -386,6 +389,7 @@ func TestDeleteCaregiver_DBDeleteError_RollsBackUnpair(t *testing.T) {
 
 	mock.ExpectBegin()
 	mock.ExpectExec(deletePairingsSQL).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(revokeDeviceTokensSQL).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(unpairSQL).WithArgs(7).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(deleteCaregiverSQL).WithArgs(7).WillReturnError(sqlmock.ErrCancelled)
 	mock.ExpectRollback()

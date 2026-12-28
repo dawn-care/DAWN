@@ -114,9 +114,17 @@ func (s *CaregiverService) DeleteCaregiver(id int) error {
 	}
 	defer tx.Rollback()
 
-	// Unpair the caregiver's carepartners first; the carepartner foreign key
-	// blocks deleting a caregiver who is still paired
+	// Unpair the caregiver's carepartners and revoke their device tokens first;
+	// the carepartner foreign key blocks deleting a caregiver who is still paired.
 	if err := device_pairing.DeletePairingsForCaregiver(tx, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+		UPDATE "DeviceToken"
+		SET revoked_at = now()
+		WHERE revoked_at IS NULL
+		  AND carepartner_id IN (SELECT id FROM "Carepartner" WHERE caregiver_id = $1)
+	`, id); err != nil {
 		return err
 	}
 	if err := carepartner.UnpairCarepartnersFromCaregiver(tx, id); err != nil {

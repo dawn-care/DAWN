@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	model "server/internal/models/user/carepartner"
 
 	"github.com/go-chi/chi/v5"
@@ -21,10 +22,16 @@ type CarepartnerServiceInterface interface {
 
 type CarepartnerController struct {
 	Service CarepartnerServiceInterface
+	Access  mw.CarepartnerAccess
 }
 
 func NewCarepartnerController(service CarepartnerServiceInterface) *CarepartnerController {
 	return &CarepartnerController{Service: service}
+}
+
+func (cc *CarepartnerController) WithAccess(access mw.CarepartnerAccess) *CarepartnerController {
+	cc.Access = access
+	return cc
 }
 
 type CarepartnerResponse struct {
@@ -111,6 +118,9 @@ func (cc *CarepartnerController) UpdateCarepartner(w http.ResponseWriter, r *htt
 		writeError(w, http.StatusBadRequest, "invalid carepartner ID")
 		return
 	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, cc.Access, req.ID) {
+		return
+	}
 
 	existingCarepartner, err := cc.Service.GetCarepartnerByID(req.ID)
 	if err != nil {
@@ -152,6 +162,9 @@ func (cc *CarepartnerController) GetCarepartnerByID(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !mw.CheckCarepartnerAccess(w, r, cc.Access, id) {
+		return
+	}
 
 	c, err := cc.Service.GetCarepartnerByID(id)
 	if err != nil {
@@ -174,14 +187,23 @@ func (cc *CarepartnerController) GetCarepartnerByID(w http.ResponseWriter, r *ht
 }
 
 func (cc *CarepartnerController) GetAllCarepartners(w http.ResponseWriter, r *http.Request) {
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice {
+		writeJSON(w, http.StatusForbidden, map[string]string{"code": "FORBIDDEN", "error": "Forbidden"})
+		return
+	}
+
 	list, err := cc.Service.GetAllCarepartners()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 
-	var resp []CarepartnerResponse
+	userID, hasUser := mw.UserID(r.Context())
+	resp := []CarepartnerResponse{}
 	for _, c := range list {
+		if hasUser && c.CaregiverID != userID {
+			continue
+		}
 		resp = append(resp, CarepartnerResponse{
 			ID:       c.ID,
 			Name:     c.Name,
@@ -200,6 +222,9 @@ func (cc *CarepartnerController) DeleteCarepartner(w http.ResponseWriter, r *htt
 	id, err := extractIDFromParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, cc.Access, id) {
 		return
 	}
 

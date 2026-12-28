@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	svc "server/internal/services/screen"
 )
 
@@ -17,10 +18,16 @@ type ScreenServiceInterface interface {
 // ---- Controller ----
 type ScreenController struct {
 	Service ScreenServiceInterface
+	Access  mw.CarepartnerAccess
 }
 
 func NewScreenController(s ScreenServiceInterface) *ScreenController {
 	return &ScreenController{Service: s}
+}
+
+func (c *ScreenController) WithAccess(access mw.CarepartnerAccess) *ScreenController {
+	c.Access = access
+	return c
 }
 
 // ScreenError is the body of every error response from this endpoint
@@ -50,6 +57,9 @@ func (c *ScreenController) GetScreenHandler(w http.ResponseWriter, r *http.Reque
 	carepartnerID, err := strconv.Atoi(r.URL.Query().Get("carepartner_id"))
 	if err != nil || carepartnerID <= 0 {
 		writeJSON(w, http.StatusBadRequest, ScreenError{Code: "INVALID_REQUEST", Error: svc.ErrInvalidCarepartner.Error()})
+		return
+	}
+	if !mw.CheckCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	model "server/internal/models/screen_widgets"
 	svc "server/internal/services/screen_widgets"
 )
@@ -31,10 +32,16 @@ type ScreenWidgetServiceInterface interface {
 // ---- Controller ----
 type ScreenWidgetController struct {
 	Service ScreenWidgetServiceInterface
+	Access  mw.CarepartnerAccess
 }
 
 func NewScreenWidgetController(s ScreenWidgetServiceInterface) *ScreenWidgetController {
 	return &ScreenWidgetController{Service: s}
+}
+
+func (c *ScreenWidgetController) WithAccess(access mw.CarepartnerAccess) *ScreenWidgetController {
+	c.Access = access
+	return c
 }
 
 // ScreenWidgetError is the body of every error response from these endpoints
@@ -104,6 +111,9 @@ func (c *ScreenWidgetController) GetLayoutHandler(w http.ResponseWriter, r *http
 	if !ok {
 		return
 	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
+		return
+	}
 
 	layout, err := c.Service.GetLayout(carepartnerID)
 	if err != nil {
@@ -130,6 +140,9 @@ func (c *ScreenWidgetController) GetLayoutHandler(w http.ResponseWriter, r *http
 func (c *ScreenWidgetController) SaveLayoutHandler(w http.ResponseWriter, r *http.Request) {
 	carepartnerID, ok := carepartnerParam(w, r)
 	if !ok {
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 	var in model.LayoutInput

@@ -2,6 +2,7 @@ package device_pairing
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -15,27 +16,72 @@ type DevicePairing struct {
 	PairingCode   string    `json:"pairing_code"`
 	ExpiresAt     time.Time `json:"expires_at"`
 	Paired        bool      `json:"paired"`
+	DeviceTokenID *int      `json:"device_token_id,omitempty"`
+}
+
+func nullableInt(v *int) any {
+	if v == nil || *v <= 0 {
+		return nil
+	}
+	return *v
+}
+
+func intPtrFromNull(v sql.NullInt64) *int {
+	if !v.Valid {
+		return nil
+	}
+	id := int(v.Int64)
+	return &id
 }
 
 // ─────────────────────────────────────────────
 // CREATE
 // ─────────────────────────────────────────────
 
-// CreateDevicePairing inserts a new pairing record
-func CreateDevicePairing(db *sql.DB, p *DevicePairing) error {
+// CreateDevicePairing inserts a new pairing record; works with a *sql.DB or a *sql.Tx.
+func CreateDevicePairing(exec db.QueryRower, p *DevicePairing) error {
 	query := `
-		INSERT INTO "DevicePairing" (carepartner_id, pairing_code, expires_at, paired)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO "DevicePairing" (carepartner_id, pairing_code, expires_at, paired, device_token_id)
+		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id;
 	`
 
-	return db.QueryRow(
+	return exec.QueryRow(
 		query,
 		p.CarepartnerID,
 		p.PairingCode,
 		p.ExpiresAt,
 		p.Paired,
+		nullableInt(p.DeviceTokenID),
 	).Scan(&p.ID)
+}
+
+// InsertDevicePairingUnique inserts p unless its pairing_code already exists.
+// It returns (false, nil) on a code conflict so retries inside a Postgres transaction
+// do not abort the transaction.
+func InsertDevicePairingUnique(exec db.QueryRower, p *DevicePairing) (bool, error) {
+	query := `
+		INSERT INTO "DevicePairing" (carepartner_id, pairing_code, expires_at, paired, device_token_id)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (pairing_code) DO NOTHING
+		RETURNING id;
+	`
+
+	err := exec.QueryRow(
+		query,
+		p.CarepartnerID,
+		p.PairingCode,
+		p.ExpiresAt,
+		p.Paired,
+		nullableInt(p.DeviceTokenID),
+	).Scan(&p.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 //
@@ -44,12 +90,13 @@ func CreateDevicePairing(db *sql.DB, p *DevicePairing) error {
 
 func GetDevicePairingByID(db *sql.DB, id int) (*DevicePairing, error) {
 	query := `
-		SELECT id, carepartner_id, pairing_code, expires_at, paired
+		SELECT id, carepartner_id, pairing_code, expires_at, paired, device_token_id
 		FROM "DevicePairing"
 		WHERE id = $1;
 	`
 
 	p := &DevicePairing{}
+	var tokenID sql.NullInt64
 
 	err := db.QueryRow(query, id).Scan(
 		&p.ID,
@@ -57,6 +104,7 @@ func GetDevicePairingByID(db *sql.DB, id int) (*DevicePairing, error) {
 		&p.PairingCode,
 		&p.ExpiresAt,
 		&p.Paired,
+		&tokenID,
 	)
 
 	if err != nil {
@@ -65,18 +113,20 @@ func GetDevicePairingByID(db *sql.DB, id int) (*DevicePairing, error) {
 		}
 		return nil, err
 	}
+	p.DeviceTokenID = intPtrFromNull(tokenID)
 
 	return p, nil
 }
 
 func GetDevicePairingByCode(db *sql.DB, code string) (*DevicePairing, error) {
 	query := `
-		SELECT id, carepartner_id, pairing_code, expires_at, paired
+		SELECT id, carepartner_id, pairing_code, expires_at, paired, device_token_id
 		FROM "DevicePairing"
 		WHERE pairing_code = $1;
 	`
 
 	p := &DevicePairing{}
+	var tokenID sql.NullInt64
 
 	err := db.QueryRow(query, code).Scan(
 		&p.ID,
@@ -84,6 +134,7 @@ func GetDevicePairingByCode(db *sql.DB, code string) (*DevicePairing, error) {
 		&p.PairingCode,
 		&p.ExpiresAt,
 		&p.Paired,
+		&tokenID,
 	)
 
 	if err != nil {
@@ -92,13 +143,14 @@ func GetDevicePairingByCode(db *sql.DB, code string) (*DevicePairing, error) {
 		}
 		return nil, err
 	}
+	p.DeviceTokenID = intPtrFromNull(tokenID)
 
 	return p, nil
 }
 
 func GetDevicePairings(db *sql.DB) ([]DevicePairing, error) {
 	query := `
-		SELECT id, carepartner_id, pairing_code, expires_at, paired
+		SELECT id, carepartner_id, pairing_code, expires_at, paired, device_token_id
 		FROM "DevicePairing";
 	`
 
@@ -112,6 +164,7 @@ func GetDevicePairings(db *sql.DB) ([]DevicePairing, error) {
 
 	for rows.Next() {
 		var p DevicePairing
+		var tokenID sql.NullInt64
 
 		if err := rows.Scan(
 			&p.ID,
@@ -119,9 +172,11 @@ func GetDevicePairings(db *sql.DB) ([]DevicePairing, error) {
 			&p.PairingCode,
 			&p.ExpiresAt,
 			&p.Paired,
+			&tokenID,
 		); err != nil {
 			return nil, err
 		}
+		p.DeviceTokenID = intPtrFromNull(tokenID)
 
 		list = append(list, p)
 	}

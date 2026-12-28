@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	"server/internal/models/user/caregiver"
 
 	"github.com/go-chi/chi/v5"
@@ -107,6 +108,9 @@ func (cc *CaregiverController) GetCaregiverByID(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "invalid ID")
 		return
 	}
+	if !mw.CheckCaregiverSelf(w, r, id) {
+		return
+	}
 
 	cg, err := cc.Service.GetCaregiverByID(id)
 	if err != nil {
@@ -142,6 +146,9 @@ func (cc *CaregiverController) GetCarepartnersByCaregiverID(w http.ResponseWrite
 	caregiverID, err := strconv.Atoi(caregiverIDStr)
 	if err != nil || caregiverID <= 0 {
 		writeError(w, http.StatusBadRequest, "invalid caregiver id")
+		return
+	}
+	if !mw.CheckCaregiverSelf(w, r, caregiverID) {
 		return
 	}
 
@@ -254,6 +261,9 @@ func (cc *CaregiverController) UpdateCaregiver(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "missing or invalid caregiver ID")
 		return
 	}
+	if !mw.CheckCaregiverSelf(w, r, cg.ID) {
+		return
+	}
 
 	if err := cc.Service.UpdateCaregiver(&cg); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -279,6 +289,9 @@ func (cc *CaregiverController) DeleteCaregiver(w http.ResponseWriter, r *http.Re
 	id, err := extractIDFromParam(r, "id")
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid ID")
+		return
+	}
+	if !mw.CheckCaregiverSelf(w, r, id) {
 		return
 	}
 

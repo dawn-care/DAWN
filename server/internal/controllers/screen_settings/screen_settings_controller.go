@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	model "server/internal/models/screen_settings"
 	svc "server/internal/services/screen_settings"
 )
@@ -28,10 +29,16 @@ type ScreenSettingsServiceInterface interface {
 // ---- Controller ----
 type ScreenSettingsController struct {
 	Service ScreenSettingsServiceInterface
+	Access  mw.CarepartnerAccess
 }
 
 func NewScreenSettingsController(s ScreenSettingsServiceInterface) *ScreenSettingsController {
 	return &ScreenSettingsController{Service: s}
+}
+
+func (c *ScreenSettingsController) WithAccess(access mw.CarepartnerAccess) *ScreenSettingsController {
+	c.Access = access
+	return c
 }
 
 // ScreenSettingsError is the body of every error response from these endpoints
@@ -87,6 +94,9 @@ func (c *ScreenSettingsController) GetScreenSettingsHandler(w http.ResponseWrite
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, svc.ErrInvalidCarepartner.Error())
 		return
 	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
+		return
+	}
 
 	settings, err := c.Service.GetScreenSettings(carepartnerID)
 	if err != nil {
@@ -114,6 +124,9 @@ func (c *ScreenSettingsController) UpdateScreenSettingsHandler(w http.ResponseWr
 	carepartnerID, ok := carepartnerIDParam(r)
 	if !ok {
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, svc.ErrInvalidCarepartner.Error())
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 
