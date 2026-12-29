@@ -76,5 +76,23 @@ func (s *CarepartnerService) DeleteCarepartner(id int) error {
 	if id <= 0 {
 		return errors.New("invalid carepartner ID")
 	}
-	return carepartner.DeleteCarepartner(s.DB, id)
+
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// DevicePairing and Playback reference Carepartner without ON DELETE CASCADE.
+	if _, err := tx.Exec(`DELETE FROM "DevicePairing" WHERE carepartner_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM "Playback" WHERE carepartner_id = $1`, id); err != nil {
+		return err
+	}
+	if err := carepartner.DeleteCarepartner(tx, id); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }

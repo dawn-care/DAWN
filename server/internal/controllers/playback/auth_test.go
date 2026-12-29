@@ -61,6 +61,8 @@ func TestPlaybackController_Authorization(t *testing.T) {
 		{http.MethodGet, "/api/playbacks/1?carepartner_id=2", ""},
 		{http.MethodPost, "/api/playbacks/1/rating", `{"carepartner_id":2,"rating":"helped"}`},
 		{http.MethodPost, "/api/playbacks/1/stop", `{"carepartner_id":2}`},
+		{http.MethodPost, "/api/playbacks/1/rating", `{"carepartner_id":0,"rating":"helped"}`},
+		{http.MethodPost, "/api/playbacks/1/stop", `{"carepartner_id":0}`},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)).WithContext(devCtx)
 		req.Header.Set("Content-Type", "application/json")

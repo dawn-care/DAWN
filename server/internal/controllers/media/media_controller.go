@@ -404,6 +404,16 @@ func (c *MediaController) GetMediaFileHandler(w http.ResponseWriter, r *http.Req
 		writeMediaError(w, http.StatusNotFound, CodeNotFound, mediaSvc.ErrNotFound.Error())
 		return
 	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Services.GetMedia(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
+	}
 
 	m, file, err := c.Services.OpenFile(r.Context(), id)
 	if err != nil {
@@ -411,9 +421,6 @@ func (c *MediaController) GetMediaFileHandler(w http.ResponseWriter, r *http.Req
 		return
 	}
 	defer file.Close()
-	if !mw.CheckCarepartnerAccess(w, r, c.Access, m.CarepartnerID) {
-		return
-	}
 
 	w.Header().Set("Content-Type", m.MimeType)
 	w.Header().Set("Content-Disposition", "inline")

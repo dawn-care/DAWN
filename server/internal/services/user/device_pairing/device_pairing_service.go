@@ -20,6 +20,11 @@ var (
 	ErrAlreadyPaired       = errors.New("device is already paired")
 	ErrCarepartnerNotFound = errors.New("carepartner not found")
 	ErrInvalidPairingToken = errors.New("pairing token is no longer valid")
+	ErrPairingCodeEmpty    = errors.New("pairing code cannot be empty")
+	ErrInvalidCaregiverID  = errors.New("invalid caregiver ID")
+	ErrPairingCodeNotFound = errors.New("pairing code not found")
+	ErrPairingCodeUsed     = errors.New("pairing code already used")
+	ErrPairingCodeExpired  = errors.New("pairing code expired")
 )
 
 // PairingCodeResult is returned when a tablet requests a pairing code.
@@ -215,11 +220,34 @@ func (s *DevicePairingService) RequestPairingCode(ctx context.Context, bearerTok
 		return nil, ErrAlreadyPaired
 	}
 
-	var caregiverID sql.NullInt64
-	err = s.DB.QueryRowContext(
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	// Lock the pending token and carepartner inside one transaction so a concurrent
+	// VerifyPairingCode cannot race past the check, and expire earlier unused codes.
+	var carepartnerID int
+	err = tx.QueryRowContext(
 		ctx,
-		`SELECT caregiver_id FROM "Carepartner" WHERE id = $1`,
-		status.CarepartnerID,
+		`SELECT carepartner_id FROM "DeviceToken"
+		 WHERE id = $1 AND activated_at IS NULL AND revoked_at IS NULL
+		 FOR UPDATE`,
+		status.ID,
+	).Scan(&carepartnerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, auth.ErrDeviceTokenNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	var caregiverID sql.NullInt64
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT caregiver_id FROM "Carepartner" WHERE id = $1 FOR UPDATE`,
+		carepartnerID,
 	).Scan(&caregiverID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrCarepartnerNotFound
@@ -231,14 +259,25 @@ func (s *DevicePairingService) RequestPairingCode(ctx context.Context, bearerTok
 		return nil, ErrAlreadyPaired
 	}
 
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM "DevicePairing" WHERE carepartner_id = $1 AND paired = false`,
+		carepartnerID,
+	); err != nil {
+		return nil, err
+	}
+
 	tokenID := status.ID
-	pairing, err := s.insertUniquePairingCode(s.DB, status.CarepartnerID, &tokenID)
+	pairing, err := s.insertUniquePairingCode(tx, carepartnerID, &tokenID)
 	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
 	return &PairingCodeResult{
-		CarepartnerID: status.CarepartnerID,
+		CarepartnerID: carepartnerID,
 		PairingCode:   pairing.PairingCode,
 		ExpiresAt:     pairing.ExpiresAt,
 	}, nil
@@ -278,11 +317,11 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 
 	code = normalizeCode(code)
 	if code == "" {
-		return 0, errors.New("pairing code cannot be empty")
+		return 0, ErrPairingCodeEmpty
 	}
 
 	if caregiverID <= 0 {
-		return 0, errors.New("invalid caregiver ID")
+		return 0, ErrInvalidCaregiverID
 	}
 
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -302,30 +341,37 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 	).Scan(&pairing.ID, &pairing.CarepartnerID, &pairing.PairingCode, &pairing.Paired, &pairing.ExpiresAt, &deviceTokenID)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return 0, errors.New("pairing code not found")
+			return 0, ErrPairingCodeNotFound
 		}
 		return 0, err
 	}
 
 	if pairing.Paired {
-		return 0, errors.New("pairing code already used")
+		return 0, ErrPairingCodeUsed
 	}
 
 	if s.now().After(pairing.ExpiresAt) {
-		return 0, errors.New("pairing code expired")
+		return 0, ErrPairingCodeExpired
 	}
 
-	// Link caregiver to carepartner and update name if provided
-	_, err = tx.ExecContext(
+	// Link caregiver to carepartner only if it has not already been claimed.
+	res, err := tx.ExecContext(
 		ctx,
 		`UPDATE "Carepartner"
 		 SET caregiver_id = $1,
 		     name = CASE WHEN $3 <> '' THEN $3 ELSE name END
-		 WHERE id = $2`,
+		 WHERE id = $2 AND caregiver_id IS NULL`,
 		caregiverID, pairing.CarepartnerID, carepartnerName,
 	)
 	if err != nil {
 		return 0, err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if rows == 0 {
+		return 0, ErrAlreadyPaired
 	}
 
 	// Mark pairing as used
@@ -348,6 +394,16 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 			if errors.Is(err, auth.ErrDeviceTokenNotFound) {
 				return 0, ErrInvalidPairingToken
 			}
+			return 0, err
+		}
+	} else {
+		// Revoke any unactivated/existing tokens for this carepartner so a legacy pairing
+		// cannot leave a pending token returning paired: false alongside 409 Conflict.
+		if _, err := tx.ExecContext(
+			ctx,
+			`UPDATE "DeviceToken" SET revoked_at = $2 WHERE carepartner_id = $1 AND revoked_at IS NULL`,
+			pairing.CarepartnerID, s.now(),
+		); err != nil {
 			return 0, err
 		}
 	}

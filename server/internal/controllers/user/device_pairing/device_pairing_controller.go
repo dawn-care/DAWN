@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+const maxPairingBodyBytes = 4096
 
 type DevicePairingServiceInterface interface {
 	CreatePairing(p *device_pairing.DevicePairing) error
@@ -183,6 +186,7 @@ func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r 
 
 	var req request
 	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPairingBodyBytes)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid request body")
 			return
@@ -201,7 +205,8 @@ func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r 
 			case errors.Is(err, pairingSvc.ErrCarepartnerNotFound):
 				writeError(w, http.StatusNotFound, err.Error())
 			default:
-				writeError(w, http.StatusInternalServerError, err.Error())
+				log.Printf("request pairing code failed: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal server error")
 			}
 			return
 		}
@@ -223,7 +228,8 @@ func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r 
 	// TODO: remove legacy carepartner_id fallback once all tablets use device tokens.
 	pairing, err := cc.Service.GeneratePairingCode(req.CarepartnerID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		log.Printf("generate legacy pairing code failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
@@ -252,6 +258,9 @@ func (cc *DevicePairingController) VerifyPairingCode(w http.ResponseWriter, r *h
 	}
 
 	var req request
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPairingBodyBytes)
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -265,7 +274,20 @@ func (cc *DevicePairingController) VerifyPairingCode(w http.ResponseWriter, r *h
 
 	carepartnerID, err := cc.Service.VerifyPairingCode(r.Context(), req.Code, caregiverID, req.CarepartnerName)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		switch {
+		case errors.Is(err, pairingSvc.ErrPairingCodeEmpty),
+			errors.Is(err, pairingSvc.ErrInvalidCaregiverID),
+			errors.Is(err, pairingSvc.ErrPairingCodeNotFound),
+			errors.Is(err, pairingSvc.ErrPairingCodeUsed),
+			errors.Is(err, pairingSvc.ErrPairingCodeExpired),
+			errors.Is(err, pairingSvc.ErrInvalidPairingToken):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, pairingSvc.ErrAlreadyPaired):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			log.Printf("verify pairing code failed: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
 		return
 	}
 
@@ -281,6 +303,9 @@ func (cc *DevicePairingController) VerifyPairingCode(w http.ResponseWriter, r *h
 
 func (cc *DevicePairingController) IsDevicePaired(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPairingBodyBytes)
+	}
 
 	if bearer := mw.ExtractBearerToken(r, false); bearer != "" {
 		status, err := cc.Service.CheckPairingStatusByToken(r.Context(), bearer)
@@ -289,7 +314,8 @@ func (cc *DevicePairingController) IsDevicePaired(w http.ResponseWriter, r *http
 				writeError(w, http.StatusUnauthorized, "invalid device token")
 				return
 			}
-			writeError(w, http.StatusInternalServerError, err.Error())
+			log.Printf("check pairing status failed: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
 			return
 		}
 
@@ -314,7 +340,8 @@ func (cc *DevicePairingController) IsDevicePaired(w http.ResponseWriter, r *http
 
 	paired, err := cc.Service.IsDevicePaired(req.CarepartnerID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("check legacy pairing status failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
 

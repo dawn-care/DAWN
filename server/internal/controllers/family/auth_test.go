@@ -37,4 +37,9 @@ func TestFamilyController_Authorization(t *testing.T) {
 	allowedCtrl.ListFamilyMembersHandler(w, httptest.NewRequest(http.MethodGet, "/api/family-members?carepartner_id=1", nil).WithContext(devCtx))
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Zero(t, svc.listed)
+
+	w = httptest.NewRecorder()
+	allowedCtrl.CreateFamilyMemberHandler(w, httptest.NewRequest(http.MethodPost, "/api/family-members", strings.NewReader(`{"carepartner_id":0,"name":"Elena"}`)).WithContext(devCtx))
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Nil(t, svc.created)
 }

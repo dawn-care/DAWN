@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -220,4 +222,72 @@ func TestVerifyPairingCode_PrefersSessionUserID(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, 3, gotCaregiver)
+}
+
+func TestVerifyPairingCode_ErrorMapping(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		wantCode int
+		wantMsg  string
+	}{
+		{"not found", pairingSvc.ErrPairingCodeNotFound, http.StatusBadRequest, "pairing code not found"},
+		{"already paired", pairingSvc.ErrAlreadyPaired, http.StatusConflict, "device is already paired"},
+		{"db error redacted", errors.New("pq: secret sql detail"), http.StatusInternalServerError, "internal server error"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &mockPairingService{
+				verifyPairingCodeFunc: func(context.Context, string, int, string) (int, error) {
+					return 0, tc.err
+				},
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/users/device-pairing/verify",
+				bytes.NewBufferString(`{"code":"AB3K9X","caregiver_id":1}`))
+			w := httptest.NewRecorder()
+			NewDevicePairingController(svc).VerifyPairingCode(w, req)
+
+			assert.Equal(t, tc.wantCode, w.Code)
+			assert.Contains(t, w.Body.String(), tc.wantMsg)
+			assert.NotContains(t, w.Body.String(), "secret sql detail")
+		})
+	}
+}
+
+func TestPairingController_RedactsDBErrorsAndLimitsBody(t *testing.T) {
+	oversized := `{"pad":"` + strings.Repeat("a", 5000) + `"}`
+	ctrl := NewDevicePairingController(&mockPairingService{
+		requestPairingCodeFunc: func(context.Context, string) (*pairingSvc.PairingCodeResult, error) {
+			return nil, errors.New("pq: leaked")
+		},
+		checkPairingStatusByTokenFunc: func(context.Context, string) (auth.DeviceTokenStatus, error) {
+			return auth.DeviceTokenStatus{}, errors.New("pq: leaked")
+		},
+	})
+
+	w := httptest.NewRecorder()
+	ctrl.GeneratePairingCode(w, httptest.NewRequest(http.MethodPost, "/api/users/device-pairing/code", bytes.NewBufferString(oversized)))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	w = httptest.NewRecorder()
+	ctrl.VerifyPairingCode(w, httptest.NewRequest(http.MethodPost, "/api/users/device-pairing/verify", bytes.NewBufferString(oversized)))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	w = httptest.NewRecorder()
+	ctrl.IsDevicePaired(w, httptest.NewRequest(http.MethodPost, "/api/users/device-pairing/status", bytes.NewBufferString(oversized)))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	w = httptest.NewRecorder()
+	ctrl.GeneratePairingCode(w, httptest.NewRequest(http.MethodPost, "/api/users/device-pairing/code", bytes.NewBufferString(`{}`)))
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), "internal server error")
+	assert.NotContains(t, w.Body.String(), "leaked")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/users/device-pairing/status", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	w = httptest.NewRecorder()
+	ctrl.IsDevicePaired(w, req)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.Contains(t, w.Body.String(), "internal server error")
+	assert.NotContains(t, w.Body.String(), "leaked")
 }

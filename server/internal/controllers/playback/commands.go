@@ -84,8 +84,10 @@ func (c *PlaybackController) StopHandler(w http.ResponseWriter, r *http.Request)
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	if req.CarepartnerID > 0 && !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
-		return
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || req.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+			return
+		}
 	}
 	p, outcome, err := c.Service.RequestStop(r.Context(), id, req.CarepartnerID)
 	if err != nil {

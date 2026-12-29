@@ -128,8 +128,10 @@ func (c *FamilyController) CreateFamilyMemberHandler(w http.ResponseWriter, r *h
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
 	}
-	if req.CarepartnerID > 0 && !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
-		return
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || req.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+			return
+		}
 	}
 	created, err := c.Service.CreateFamilyMember(svc.CreateInput{
 		CarepartnerID: req.CarepartnerID,

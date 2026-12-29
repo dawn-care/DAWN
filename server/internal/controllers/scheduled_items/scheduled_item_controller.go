@@ -133,8 +133,10 @@ func (c *ScheduledItemController) CreateItemHandler(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
 	}
-	if in.CarepartnerID > 0 && !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, in.CarepartnerID) {
-		return
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || in.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, in.CarepartnerID) {
+			return
+		}
 	}
 
 	item, err := c.Service.CreateItem(in)

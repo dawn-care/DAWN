@@ -187,8 +187,10 @@ func (c *PlaybackController) RatePlaybackHandler(w http.ResponseWriter, r *http.
 	if !decodeRequest(w, r, &req) {
 		return
 	}
-	if req.CarepartnerID > 0 && !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
-		return
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || req.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+			return
+		}
 	}
 	p, err := c.Service.RatePlayback(r.Context(), id, req.CarepartnerID, req.Rating)
 	if err != nil {

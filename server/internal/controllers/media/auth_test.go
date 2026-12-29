@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"context"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,16 @@ import (
 type stubAccess struct{ err error }
 
 func (s stubAccess) AuthorizeCarepartner(context.Context, int) error { return s.err }
+
+type trackingOpenFileMediaService struct {
+	*mockMediaService
+	openFileCalled bool
+}
+
+func (t *trackingOpenFileMediaService) OpenFile(ctx context.Context, id int) (*models.Media, io.ReadSeekCloser, error) {
+	t.openFileCalled = true
+	return t.mockMediaService.OpenFile(ctx, id)
+}
 
 func TestMediaController_Authorization(t *testing.T) {
 	item := &models.Media{ID: 10, CarepartnerID: 7, MimeType: "image/png"}
@@ -35,9 +46,12 @@ func TestMediaController_Authorization(t *testing.T) {
 		forbiddenCtrl.GetMediaHandler(w, withID(httptest.NewRequest(http.MethodGet, "/api/media/10", nil).WithContext(cgCtx), "10"))
 		assert.Equal(t, http.StatusForbidden, w.Code)
 
+		tracker := &trackingOpenFileMediaService{mockMediaService: m}
 		w = httptest.NewRecorder()
-		forbiddenCtrl.GetMediaFileHandler(w, withID(httptest.NewRequest(http.MethodGet, "/api/media/10/file", nil).WithContext(cgCtx), "10"))
+		NewMediaController(tracker).WithAccess(stubAccess{err: mw.ErrForbidden}).
+			GetMediaFileHandler(w, withID(httptest.NewRequest(http.MethodGet, "/api/media/10/file", nil).WithContext(cgCtx), "10"))
 		assert.Equal(t, http.StatusForbidden, w.Code)
+		assert.False(t, tracker.openFileCalled, "OpenFile must not be called when access is denied")
 	})
 
 	t.Run("upload forbidden before service call", func(t *testing.T) {

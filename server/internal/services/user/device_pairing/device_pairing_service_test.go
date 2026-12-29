@@ -77,10 +77,13 @@ var (
 	createCarepartnerSQL     = regexp.QuoteMeta(`INSERT INTO "Carepartner" (name, caregiver_id) VALUES ($1, $2) RETURNING id, timezone;`)
 	createScreenSettingsSQL  = regexp.QuoteMeta(`INSERT INTO "ScreenSettings" (carepartner_id) VALUES ($1)`)
 	insertPairingUniqueSQL   = regexp.QuoteMeta(`INSERT INTO "DevicePairing" (carepartner_id, pairing_code, expires_at, paired, device_token_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (pairing_code) DO NOTHING RETURNING id;`)
-	selectCarepartnerCGSQL   = regexp.QuoteMeta(`SELECT caregiver_id FROM "Carepartner" WHERE id = $1`)
+	selectPendingTokenForUpd = regexp.QuoteMeta(`SELECT carepartner_id FROM "DeviceToken" WHERE id = $1 AND activated_at IS NULL AND revoked_at IS NULL FOR UPDATE`)
+	selectCarepartnerForUpd  = regexp.QuoteMeta(`SELECT caregiver_id FROM "Carepartner" WHERE id = $1 FOR UPDATE`)
+	deleteOldPairingsSQL     = regexp.QuoteMeta(`DELETE FROM "DevicePairing" WHERE carepartner_id = $1 AND paired = false`)
 	selectPairingForUpdate   = regexp.QuoteMeta(`SELECT id, carepartner_id, pairing_code, paired, expires_at, device_token_id FROM "DevicePairing" WHERE pairing_code = $1 FOR UPDATE`)
-	updateCarepartnerLinkSQL = regexp.QuoteMeta(`UPDATE "Carepartner" SET caregiver_id = $1, name = CASE WHEN $3 <> '' THEN $3 ELSE name END WHERE id = $2`)
+	updateCarepartnerLinkSQL = regexp.QuoteMeta(`UPDATE "Carepartner" SET caregiver_id = $1, name = CASE WHEN $3 <> '' THEN $3 ELSE name END WHERE id = $2 AND caregiver_id IS NULL`)
 	markPairingUsedSQL       = regexp.QuoteMeta(`UPDATE "DevicePairing" SET paired = true WHERE id = $1`)
+	revokeTokensForCPSQL     = regexp.QuoteMeta(`UPDATE "DeviceToken" SET revoked_at = $2 WHERE carepartner_id = $1 AND revoked_at IS NULL`)
 )
 
 func TestNormalizeCode(t *testing.T) {
@@ -170,12 +173,20 @@ func TestRequestPairingCode_RefreshReusesCarepartnerAndToken(t *testing.T) {
 	}
 	svc, mock, now := setupPairingService(t, tokens)
 
-	mock.ExpectQuery(selectCarepartnerCGSQL).
+	mock.ExpectBegin()
+	mock.ExpectQuery(selectPendingTokenForUpd).
+		WithArgs(44).
+		WillReturnRows(sqlmock.NewRows([]string{"carepartner_id"}).AddRow(7))
+	mock.ExpectQuery(selectCarepartnerForUpd).
 		WithArgs(7).
 		WillReturnRows(sqlmock.NewRows([]string{"caregiver_id"}).AddRow(nil))
+	mock.ExpectExec(deleteOldPairingsSQL).
+		WithArgs(7).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(insertPairingUniqueSQL).
 		WithArgs(7, sqlmock.AnyArg(), now.Add(10*time.Minute), false, 44).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(103))
+	mock.ExpectCommit()
 
 	res, err := svc.RequestPairingCode(context.Background(), "pending-tok")
 
@@ -199,14 +210,35 @@ func TestRequestPairingCode_RefreshRejectsAlreadyPairedAndMissing(t *testing.T) 
 		assert.NoError(t, mock.ExpectationsWereMet())
 	})
 
+	t.Run("token concurrently activated or revoked returns ErrDeviceTokenNotFound", func(t *testing.T) {
+		tokens := &fakeDeviceTokenService{
+			findStatus: auth.DeviceTokenStatus{ID: 44, CarepartnerID: 7, Activated: false},
+		}
+		svc, mock, _ := setupPairingService(t, tokens)
+		mock.ExpectBegin()
+		mock.ExpectQuery(selectPendingTokenForUpd).
+			WithArgs(44).
+			WillReturnError(sql.ErrNoRows)
+		mock.ExpectRollback()
+
+		_, err := svc.RequestPairingCode(context.Background(), "pending-tok")
+		assert.ErrorIs(t, err, auth.ErrDeviceTokenNotFound)
+		assert.NoError(t, mock.ExpectationsWereMet())
+	})
+
 	t.Run("carepartner already has caregiver returns ErrAlreadyPaired", func(t *testing.T) {
 		tokens := &fakeDeviceTokenService{
 			findStatus: auth.DeviceTokenStatus{ID: 44, CarepartnerID: 7, Activated: false},
 		}
 		svc, mock, _ := setupPairingService(t, tokens)
-		mock.ExpectQuery(selectCarepartnerCGSQL).
+		mock.ExpectBegin()
+		mock.ExpectQuery(selectPendingTokenForUpd).
+			WithArgs(44).
+			WillReturnRows(sqlmock.NewRows([]string{"carepartner_id"}).AddRow(7))
+		mock.ExpectQuery(selectCarepartnerForUpd).
 			WithArgs(7).
 			WillReturnRows(sqlmock.NewRows([]string{"caregiver_id"}).AddRow(3))
+		mock.ExpectRollback()
 
 		_, err := svc.RequestPairingCode(context.Background(), "pending-tok")
 		assert.ErrorIs(t, err, ErrAlreadyPaired)
@@ -218,9 +250,14 @@ func TestRequestPairingCode_RefreshRejectsAlreadyPairedAndMissing(t *testing.T) 
 			findStatus: auth.DeviceTokenStatus{ID: 44, CarepartnerID: 7, Activated: false},
 		}
 		svc, mock, _ := setupPairingService(t, tokens)
-		mock.ExpectQuery(selectCarepartnerCGSQL).
+		mock.ExpectBegin()
+		mock.ExpectQuery(selectPendingTokenForUpd).
+			WithArgs(44).
+			WillReturnRows(sqlmock.NewRows([]string{"carepartner_id"}).AddRow(7))
+		mock.ExpectQuery(selectCarepartnerForUpd).
 			WithArgs(7).
 			WillReturnError(sql.ErrNoRows)
+		mock.ExpectRollback()
 
 		_, err := svc.RequestPairingCode(context.Background(), "pending-tok")
 		assert.ErrorIs(t, err, ErrCarepartnerNotFound)
@@ -289,7 +326,28 @@ func TestVerifyPairingCode_RollsBackWhenTokenInvalid(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
-func TestVerifyPairingCode_LegacyNullTokenIDSkipsActivation(t *testing.T) {
+func TestVerifyPairingCode_AlreadyClaimedCarepartnerReturnsAlreadyPaired(t *testing.T) {
+	tokens := &fakeDeviceTokenService{}
+	svc, mock, now := setupPairingService(t, tokens)
+
+	mock.ExpectBegin()
+	mock.ExpectQuery(selectPairingForUpdate).
+		WithArgs("AB3K9X").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "carepartner_id", "pairing_code", "paired", "expires_at", "device_token_id"}).
+			AddRow(10, 7, "AB3K9X", false, now.Add(5*time.Minute), 44))
+	mock.ExpectExec(updateCarepartnerLinkSQL).
+		WithArgs(3, 7, "Grandma").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectRollback()
+
+	_, err := svc.VerifyPairingCode(context.Background(), "AB3K9X", 3, "Grandma")
+
+	assert.ErrorIs(t, err, ErrAlreadyPaired)
+	assert.False(t, tokens.activateTxCalled)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestVerifyPairingCode_LegacyNullTokenIDRevokesPendingTokens(t *testing.T) {
 	tokens := &fakeDeviceTokenService{}
 	svc, mock, now := setupPairingService(t, tokens)
 
@@ -303,6 +361,9 @@ func TestVerifyPairingCode_LegacyNullTokenIDSkipsActivation(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(markPairingUsedSQL).
 		WithArgs(10).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(revokeTokensForCPSQL).
+		WithArgs(7, now).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 

@@ -194,8 +194,9 @@ func UpdateDevicePairing(db *sql.DB, p *DevicePairing) error {
 		SET carepartner_id = $1,
 		    pairing_code = $2,
 		    expires_at = $3,
-		    paired = $4
-		WHERE id = $5;
+		    paired = $4,
+		    device_token_id = $5
+		WHERE id = $6;
 	`
 
 	res, err := db.Exec(
@@ -204,6 +205,7 @@ func UpdateDevicePairing(db *sql.DB, p *DevicePairing) error {
 		p.PairingCode,
 		p.ExpiresAt,
 		p.Paired,
+		nullableInt(p.DeviceTokenID),
 		p.ID,
 	)
 
