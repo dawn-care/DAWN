@@ -74,6 +74,8 @@ func TestGeneratePairingCode(t *testing.T) {
 		NewDevicePairingController(svc).GeneratePairingCode(w, req)
 
 		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		assert.Equal(t, "no-cache", w.Header().Get("Pragma"))
 		var resp map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.Equal(t, true, resp["ok"])
@@ -99,6 +101,8 @@ func TestGeneratePairingCode(t *testing.T) {
 		NewDevicePairingController(svc).GeneratePairingCode(w, req)
 
 		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		assert.Equal(t, "no-cache", w.Header().Get("Pragma"))
 		var resp map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.Equal(t, "ZX9Q2W", resp["pairing_code"])
@@ -145,6 +149,8 @@ func TestGeneratePairingCode(t *testing.T) {
 		NewDevicePairingController(svc).GeneratePairingCode(w, req)
 
 		require.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		assert.Equal(t, "no-cache", w.Header().Get("Pragma"))
 		var resp map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 		assert.Equal(t, float64(12), resp["carepartner_id"])

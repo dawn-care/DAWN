@@ -7,7 +7,6 @@ import (
 	"net/http"
 	mw "server/internal/middleware"
 	"server/internal/services/auth"
-	"strconv"
 )
 
 type AuthController struct {
@@ -103,54 +102,6 @@ func (c *AuthController) MeHandler(w http.ResponseWriter, r *http.Request) {
 		"carepartners": cpList,
 	}
 	json.NewEncoder(w).Encode(resp)
-}
-
-func (c *AuthController) UpdateMeHandler(w http.ResponseWriter, r *http.Request) {
-	// Check if the user exists
-	userID, ok := r.Context().Value(mw.UserIDKey).(int)
-	if !ok {
-		http.Error(w, "Unauthorized", http.StatusUnauthorized)
-		return
-	}
-
-	err := r.ParseMultipartForm(10 << 20) // 10MB
-	if err != nil {
-		http.Error(w, "Invalid form data", http.StatusBadRequest)
-		return
-	}
-
-	// Check that carepartner ID is included
-	pairingCode := r.FormValue("pairingCode")
-	if pairingCode == "" {
-		http.Error(w, "Pairing code required", http.StatusBadRequest)
-		return
-	}
-
-	// Check that carepartner ID is a valid string
-	carepartnerID, err := strconv.Atoi(pairingCode)
-	if err != nil {
-		http.Error(w, "Invalid pairing code", http.StatusBadRequest)
-		return
-	}
-
-	// Check that the consent form is included
-	file, _, err := r.FormFile("consentForm")
-	if err != nil {
-		http.Error(w, "Consent form required", http.StatusBadRequest)
-		return
-	}
-	defer file.Close()
-
-	// TODO: Store file with minio
-
-	// Update the users care partner ID
-	err = c.AuthService.UpdateCarepartnerID(r.Context(), userID, carepartnerID)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	w.WriteHeader(http.StatusOK)
 }
 
 // Logout godoc

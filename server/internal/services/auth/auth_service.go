@@ -108,32 +108,3 @@ func (a *AuthService) LogoutEverywhere(ctx context.Context, token string) error 
 func (s *AuthService) GetUserByID(ctx context.Context, id int) (*caregiverModel.Caregiver, error) {
 	return s.Caregivers.GetCaregiverByID(id)
 }
-
-func (a *AuthService) UpdateCarepartnerID(ctx context.Context, userID int, carepartnerID int) error {
-	// Find the caregiver to update info on
-	user, err := a.Carepartners.GetCarepartnerByID(carepartnerID)
-	if err != nil {
-		return err
-	}
-	if user == nil {
-		return errors.New("user not found")
-	}
-
-	// TODO - check that the carepartner actually exists (don't want to yet for testing purposes)
-	/*
-			partner, err := a.Caregivers.GetCaregiverByCarepartnerID(carepartnerID)
-
-			if err != nil {
-		    	return err
-			}
-			if partner == nil {
-		    	return errors.New("invalid pairing code")
-			}
-	*/
-
-	// Register their pairing code/care giver ID
-	user.CaregiverID = userID
-
-	// Update the record
-	return a.Carepartners.UpdateCarepartner(user)
-}

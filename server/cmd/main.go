@@ -187,7 +187,7 @@ func main() {
 	// User
 	caregiverService := caregiverSvc.NewCaregiverService(db)
 	devicePairingService := pairingSvc.NewDevicePairingService(db, deviceTokenService)
-	carepartnerService := carepartnerSvc.NewCarepartnerService(db)
+	carepartnerService := carepartnerSvc.NewCarepartnerService(db).WithMediaStore(&mediaSvc.MinioStore{Client: minioClient, Bucket: "media"})
 
 	// Auth
 	googleService := authSvc.NewGoogleAuthService()
@@ -286,7 +286,6 @@ func main() {
 	r.Group(func(r chi.Router) {
 		r.Use(mw.RequireAuth(sessionService))
 		r.Get("/api/me", authController.MeHandler)
-		r.Put("/api/me", authController.UpdateMeHandler)
 	})
 
 	// Playback

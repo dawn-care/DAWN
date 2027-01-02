@@ -179,6 +179,8 @@ func (cc *DevicePairingController) DeletePairing(w http.ResponseWriter, r *http.
 
 func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r *http.Request) {
 	defer r.Body.Close()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 
 	type request struct {
 		CarepartnerID int `json:"carepartner_id"`
@@ -211,7 +213,7 @@ func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r 
 			return
 		}
 
-		expiresIn := int(time.Until(res.ExpiresAt).Seconds())
+		expiresIn := max(0, int(time.Until(res.ExpiresAt).Seconds()))
 		response := map[string]interface{}{
 			"ok":             true,
 			"carepartner_id": res.CarepartnerID,
@@ -233,7 +235,7 @@ func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r 
 		return
 	}
 
-	expiresIn := int(time.Until(pairing.ExpiresAt).Seconds())
+	expiresIn := max(0, int(time.Until(pairing.ExpiresAt).Seconds()))
 	response := map[string]interface{}{
 		"ok":             true,
 		"carepartner_id": pairing.CarepartnerID,

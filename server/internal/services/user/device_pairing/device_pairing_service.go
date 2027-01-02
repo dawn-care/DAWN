@@ -226,23 +226,9 @@ func (s *DevicePairingService) RequestPairingCode(ctx context.Context, bearerTok
 	}
 	defer tx.Rollback()
 
-	// Lock the pending token and carepartner inside one transaction so a concurrent
-	// VerifyPairingCode cannot race past the check, and expire earlier unused codes.
-	var carepartnerID int
-	err = tx.QueryRowContext(
-		ctx,
-		`SELECT carepartner_id FROM "DeviceToken"
-		 WHERE id = $1 AND activated_at IS NULL AND revoked_at IS NULL
-		 FOR UPDATE`,
-		status.ID,
-	).Scan(&carepartnerID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, auth.ErrDeviceTokenNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-
+	// Lock Carepartner first (matching VerifyPairingCode's lock order) so concurrent
+	// refresh and verify for the same carepartner serialize cleanly without deadlocking.
+	carepartnerID := status.CarepartnerID
 	var caregiverID sql.NullInt64
 	err = tx.QueryRowContext(
 		ctx,
@@ -257,6 +243,21 @@ func (s *DevicePairingService) RequestPairingCode(ctx context.Context, bearerTok
 	}
 	if caregiverID.Valid {
 		return nil, ErrAlreadyPaired
+	}
+
+	var lockedTokenID int
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT id FROM "DeviceToken"
+		 WHERE id = $1 AND carepartner_id = $2 AND activated_at IS NULL AND revoked_at IS NULL
+		 FOR UPDATE`,
+		status.ID, carepartnerID,
+	).Scan(&lockedTokenID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, auth.ErrDeviceTokenNotFound
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	if _, err := tx.ExecContext(
@@ -324,13 +325,41 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 		return 0, ErrInvalidCaregiverID
 	}
 
+	// Look up the carepartner ID before acquiring any row locks so we can lock
+	// Carepartner first (matching RequestPairingCode's lock order) and avoid deadlocks.
+	var carepartnerID int
+	err := s.DB.QueryRowContext(
+		ctx,
+		`SELECT carepartner_id FROM "DevicePairing" WHERE pairing_code = $1`,
+		code,
+	).Scan(&carepartnerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrPairingCodeNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, errors.New("failed to begin transaction")
 	}
 	defer tx.Rollback()
 
-	// Lock the row to prevent concurrent pairing attempts (TOCTOU)
+	var existingCaregiverID sql.NullInt64
+	err = tx.QueryRowContext(
+		ctx,
+		`SELECT caregiver_id FROM "Carepartner" WHERE id = $1 FOR UPDATE`,
+		carepartnerID,
+	).Scan(&existingCaregiverID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrCarepartnerNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	// Lock and re-verify the pairing row under the Carepartner lock (TOCTOU safe)
 	var pairing device_pairing.DevicePairing
 	var deviceTokenID sql.NullInt64
 	err = tx.QueryRowContext(
@@ -340,10 +369,13 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 		code,
 	).Scan(&pairing.ID, &pairing.CarepartnerID, &pairing.PairingCode, &pairing.Paired, &pairing.ExpiresAt, &deviceTokenID)
 	if err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ErrPairingCodeNotFound
 		}
 		return 0, err
+	}
+	if pairing.CarepartnerID != carepartnerID {
+		return 0, ErrPairingCodeNotFound
 	}
 
 	if pairing.Paired {
@@ -352,6 +384,10 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 
 	if s.now().After(pairing.ExpiresAt) {
 		return 0, ErrPairingCodeExpired
+	}
+
+	if existingCaregiverID.Valid {
+		return 0, ErrAlreadyPaired
 	}
 
 	// Link caregiver to carepartner only if it has not already been claimed.
@@ -390,7 +426,7 @@ func (s *DevicePairingService) VerifyPairingCode(ctx context.Context, code strin
 		if s.Tokens == nil {
 			return 0, errors.New("device token service is not configured")
 		}
-		if err := s.Tokens.ActivateTx(ctx, tx, int(deviceTokenID.Int64)); err != nil {
+		if err := s.Tokens.ActivateTx(ctx, tx, pairing.CarepartnerID, int(deviceTokenID.Int64)); err != nil {
 			if errors.Is(err, auth.ErrDeviceTokenNotFound) {
 				return 0, ErrInvalidPairingToken
 			}
@@ -438,7 +474,7 @@ func (s *DevicePairingService) IsDevicePaired(carepartnerID int) (bool, error) {
 	err := s.DB.QueryRow(query, carepartnerID).Scan(&paired)
 	if err != nil {
 
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}
 
