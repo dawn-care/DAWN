@@ -180,10 +180,14 @@ func main() {
 	}
 
 	// ------------ SERVICES ------------
+	// Auth token service (needed by device pairing below)
+	deviceTokenService := authSvc.NewDeviceTokenService(db)
+	carepartnerAccess := mw.NewCarepartnerAuthorizer(db)
+
 	// User
 	caregiverService := caregiverSvc.NewCaregiverService(db)
-	devicePairingService := pairingSvc.NewDevicePairingService(db)
-	carepartnerService := carepartnerSvc.NewCarepartnerService(db)
+	devicePairingService := pairingSvc.NewDevicePairingService(db, deviceTokenService)
+	carepartnerService := carepartnerSvc.NewCarepartnerService(db).WithMediaStore(&mediaSvc.MinioStore{Client: minioClient, Bucket: "media"})
 
 	// Auth
 	googleService := authSvc.NewGoogleAuthService()
@@ -224,29 +228,29 @@ func main() {
 	// User
 	caregiverCtrl := caregiverCtrlr.NewCaregiverController(caregiverService)
 	devicePairingCtrl := pairingCtrlr.NewDevicePairingController(devicePairingService)
-	carepartnerCtrl := carepartnerCtrlr.NewCarepartnerController(carepartnerService)
+	carepartnerCtrl := carepartnerCtrlr.NewCarepartnerController(carepartnerService).WithAccess(carepartnerAccess)
 
 	// Auth
 	authController := authCtrlr.AuthController{AuthService: authService}
 
 	// Playback
-	playbackCtrl := playbackCtrlr.NewPlaybackController(playbackService, tabletHub)
+	playbackCtrl := playbackCtrlr.NewPlaybackController(playbackService, tabletHub).WithAccess(carepartnerAccess)
 	realtimeCtrl := realtimeCtrlr.NewRealtimeController(playbackService, carepartnerService, tabletHub, []string{
 		// Browser origins allowed to open a tablet WebSocket (the tablet's web build
 		// in development). The native Android app sends no Origin header.
 		"localhost:8081",
 		"startup-da.gccis.rit.edu",
-	})
+	}).WithAccess(carepartnerAccess)
 
 	// Screen
-	screenSettingsCtrl := screenSettingsCtrlr.NewScreenSettingsController(screenSettingsService)
-	screenWidgetsCtrl := screenWidgetsCtrlr.NewScreenWidgetController(screenWidgetsService)
-	scheduledItemsCtrl := scheduledItemsCtrlr.NewScheduledItemController(scheduledItemsService)
-	screenCtrl := screenCtrlr.NewScreenController(screenService)
+	screenSettingsCtrl := screenSettingsCtrlr.NewScreenSettingsController(screenSettingsService).WithAccess(carepartnerAccess)
+	screenWidgetsCtrl := screenWidgetsCtrlr.NewScreenWidgetController(screenWidgetsService).WithAccess(carepartnerAccess)
+	scheduledItemsCtrl := scheduledItemsCtrlr.NewScheduledItemController(scheduledItemsService).WithAccess(carepartnerAccess)
+	screenCtrl := screenCtrlr.NewScreenController(screenService).WithAccess(carepartnerAccess)
 
 	// Media
-	mediaCtrl := mediaCtrlr.NewMediaController(mediaService)
-	familyCtrl := familyCtrlr.NewFamilyController(familyService)
+	mediaCtrl := mediaCtrlr.NewMediaController(mediaService).WithAccess(carepartnerAccess)
+	familyCtrl := familyCtrlr.NewFamilyController(familyService).WithAccess(carepartnerAccess)
 
 	// ------------ ROUTES ------------
 	// User
@@ -282,7 +286,6 @@ func main() {
 	r.Group(func(r chi.Router) {
 		r.Use(mw.RequireAuth(sessionService))
 		r.Get("/api/me", authController.MeHandler)
-		r.Put("/api/me", authController.UpdateMeHandler)
 	})
 
 	// Playback

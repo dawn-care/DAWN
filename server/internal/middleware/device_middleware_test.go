@@ -32,11 +32,11 @@ func (f *fakeDeviceTokens) IssueTx(context.Context, auth.DBTX, int) (int, string
 	return 0, "", errors.New("not used by the middleware")
 }
 
-func (f *fakeDeviceTokens) Activate(context.Context, int) error {
+func (f *fakeDeviceTokens) Activate(context.Context, int, int) error {
 	return errors.New("not used by the middleware")
 }
 
-func (f *fakeDeviceTokens) ActivateTx(context.Context, auth.DBTX, int) error {
+func (f *fakeDeviceTokens) ActivateTx(context.Context, auth.DBTX, int, int) error {
 	return errors.New("not used by the middleware")
 }
 

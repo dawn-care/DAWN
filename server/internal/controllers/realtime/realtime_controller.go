@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	mw "server/internal/middleware"
 	playback "server/internal/models/playback"
 	"server/internal/models/user/carepartner"
 	hub "server/internal/realtime"
@@ -40,6 +41,7 @@ type RealtimeController struct {
 	Playback     PlaybackServiceInterface
 	Carepartners CarepartnerServiceInterface
 	Hub          HubInterface
+	Access       mw.CarepartnerAccess
 	// OriginPatterns lists the browser origins (host[:port]) allowed to open a
 	// WebSocket — needed for the tablet's web build in development. The native
 	// Android app sends no Origin header and is always allowed.
@@ -48,6 +50,11 @@ type RealtimeController struct {
 
 func NewRealtimeController(playbacks PlaybackServiceInterface, carepartners CarepartnerServiceInterface, h HubInterface, originPatterns []string) *RealtimeController {
 	return &RealtimeController{Playback: playbacks, Carepartners: carepartners, Hub: h, OriginPatterns: originPatterns}
+}
+
+func (c *RealtimeController) WithAccess(access mw.CarepartnerAccess) *RealtimeController {
+	c.Access = access
+	return c
 }
 
 // ConnectHandler godoc
@@ -91,12 +98,27 @@ func (c *RealtimeController) ConnectHandler(w http.ResponseWriter, r *http.Reque
 }
 
 // authenticateTablet identifies the tablet making the request.
-//
-// TODO(#318): today the carepartner ID — a guessable integer — is the tablet's
-// only credential. Replace this with a check of the device token issued at
-// pairing; nothing else in this controller needs to change.
+// When a verified device token is on the request context, it is authoritative
+// (and a mismatched ?carepartner_id= query parameter is rejected with 403).
+// TODO(PR 5): remove the ?carepartner_id= fallback once /realtime/tablet is behind RequireDeviceOrQueryToken.
 func authenticateTablet(w http.ResponseWriter, r *http.Request) (int, bool) {
-	id, err := strconv.Atoi(r.URL.Query().Get("carepartner_id"))
+	raw := r.URL.Query().Get("carepartner_id")
+	if deviceCP, ok := mw.DeviceCarepartnerID(r.Context()); ok {
+		if raw != "" {
+			id, err := strconv.Atoi(raw)
+			if err != nil || id <= 0 {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid carepartner ID"})
+				return 0, false
+			}
+			if id != deviceCP {
+				writeJSON(w, http.StatusForbidden, map[string]string{"code": "FORBIDDEN", "error": "Forbidden"})
+				return 0, false
+			}
+		}
+		return deviceCP, true
+	}
+
+	id, err := strconv.Atoi(raw)
 	if err != nil || id <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid carepartner ID"})
 		return 0, false
@@ -154,6 +176,9 @@ func (c *RealtimeController) ConnectionHandler(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
+	if !mw.CheckCarepartnerAccess(w, r, c.Access, id) {
+		return
+	}
 	resp := ConnectionResponse{CarepartnerID: id}
 	if connected, since := c.Hub.Connected(id); connected {
 		resp.Connected = true
@@ -174,6 +199,9 @@ func (c *RealtimeController) ConnectionHandler(w http.ResponseWriter, r *http.Re
 func (c *RealtimeController) RefreshHandler(w http.ResponseWriter, r *http.Request) {
 	id, ok := carepartnerFromPath(w, r)
 	if !ok {
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, id) {
 		return
 	}
 	delivered := c.Hub.Send(id, hub.Message{Type: hub.TypeRefresh})

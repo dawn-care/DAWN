@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	mw "server/internal/middleware"
 	model "server/internal/models/family"
 	svc "server/internal/services/family"
 )
@@ -28,10 +29,16 @@ type FamilyServiceInterface interface {
 // ---- Controller ----
 type FamilyController struct {
 	Service FamilyServiceInterface
+	Access  mw.CarepartnerAccess
 }
 
 func NewFamilyController(s FamilyServiceInterface) *FamilyController {
 	return &FamilyController{Service: s}
+}
+
+func (c *FamilyController) WithAccess(access mw.CarepartnerAccess) *FamilyController {
+	c.Access = access
+	return c
 }
 
 // FamilyError is the body of every error response from these endpoints
@@ -90,6 +97,9 @@ func (c *FamilyController) ListFamilyMembersHandler(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, svc.ErrInvalidCarepartner.Error())
 		return
 	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
+		return
+	}
 	members, err := c.Service.ListFamilyMembers(carepartnerID)
 	if err != nil {
 		writeServiceError(w, err)
@@ -117,6 +127,11 @@ func (c *FamilyController) CreateFamilyMemberHandler(w http.ResponseWriter, r *h
 	if err := decoder.Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
+	}
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || req.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+			return
+		}
 	}
 	created, err := c.Service.CreateFamilyMember(svc.CreateInput{
 		CarepartnerID: req.CarepartnerID,

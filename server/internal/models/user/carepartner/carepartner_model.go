@@ -133,10 +133,10 @@ func UnpairCarepartnersFromCaregiver(exec db.Execer, caregiverID int) error {
 // DELETE
 // ─────────────────────────────────────────────
 
-func DeleteCarepartner(db *sql.DB, id int) error {
+func DeleteCarepartner(exec db.Execer, id int) error {
 	query := `DELETE FROM "Carepartner" WHERE id = $1;`
 
-	res, err := db.Exec(query, id)
+	res, err := exec.Exec(query, id)
 	if err != nil {
 		return err
 	}

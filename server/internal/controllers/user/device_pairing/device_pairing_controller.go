@@ -1,16 +1,24 @@
 package device_pairing
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
 
+	mw "server/internal/middleware"
 	"server/internal/models/user/device_pairing"
+	"server/internal/services/auth"
+	pairingSvc "server/internal/services/user/device_pairing"
 
 	"github.com/go-chi/chi/v5"
 )
+
+const maxPairingBodyBytes = 4096
 
 type DevicePairingServiceInterface interface {
 	CreatePairing(p *device_pairing.DevicePairing) error
@@ -19,8 +27,10 @@ type DevicePairingServiceInterface interface {
 	GetAllPairings() ([]device_pairing.DevicePairing, error)
 	UpdatePairing(p *device_pairing.DevicePairing) error
 	DeletePairing(id int) error
+	RequestPairingCode(ctx context.Context, bearerToken string) (*pairingSvc.PairingCodeResult, error)
+	CheckPairingStatusByToken(ctx context.Context, bearerToken string) (auth.DeviceTokenStatus, error)
 	GeneratePairingCode(carepartnerID int) (*device_pairing.DevicePairing, error)
-	VerifyPairingCode(code string, caregiverID int, carepartnerName string) (int, error)
+	VerifyPairingCode(ctx context.Context, code string, caregiverID int, carepartnerName string) (int, error)
 	IsDevicePaired(carepartnerID int) (bool, error)
 }
 
@@ -168,30 +178,67 @@ func (cc *DevicePairingController) DeletePairing(w http.ResponseWriter, r *http.
 //
 
 func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r *http.Request) {
-
 	defer r.Body.Close()
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 
 	type request struct {
 		CarepartnerID int `json:"carepartner_id"`
 	}
 
 	var req request
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPairingBodyBytes)
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid request body")
+			return
+		}
+	}
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid request body")
+	bearer := mw.ExtractBearerToken(r, false)
+	if bearer != "" || req.CarepartnerID <= 0 {
+		res, err := cc.Service.RequestPairingCode(r.Context(), bearer)
+		if err != nil {
+			switch {
+			case errors.Is(err, auth.ErrDeviceTokenNotFound):
+				writeError(w, http.StatusUnauthorized, "invalid device token")
+			case errors.Is(err, pairingSvc.ErrAlreadyPaired):
+				writeError(w, http.StatusConflict, err.Error())
+			case errors.Is(err, pairingSvc.ErrCarepartnerNotFound):
+				writeError(w, http.StatusNotFound, err.Error())
+			default:
+				log.Printf("request pairing code failed: %v", err)
+				writeError(w, http.StatusInternalServerError, "internal server error")
+			}
+			return
+		}
+
+		expiresIn := max(0, int(time.Until(res.ExpiresAt).Seconds()))
+		response := map[string]interface{}{
+			"ok":             true,
+			"carepartner_id": res.CarepartnerID,
+			"pairing_code":   res.PairingCode,
+			"expires_in_sec": expiresIn,
+		}
+		if res.DeviceToken != "" {
+			response["device_token"] = res.DeviceToken
+		}
+		writeJSON(w, http.StatusOK, response)
 		return
 	}
 
+	// TODO: remove legacy carepartner_id fallback once all tablets use device tokens.
 	pairing, err := cc.Service.GeneratePairingCode(req.CarepartnerID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		log.Printf("generate legacy pairing code failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
-	expiresIn := int(time.Until(pairing.ExpiresAt).Seconds())
-
+	expiresIn := max(0, int(time.Until(pairing.ExpiresAt).Seconds()))
 	response := map[string]interface{}{
 		"ok":             true,
+		"carepartner_id": pairing.CarepartnerID,
 		"pairing_code":   pairing.PairingCode,
 		"expires_in_sec": expiresIn,
 	}
@@ -204,7 +251,6 @@ func (cc *DevicePairingController) GeneratePairingCode(w http.ResponseWriter, r 
 //
 
 func (cc *DevicePairingController) VerifyPairingCode(w http.ResponseWriter, r *http.Request) {
-
 	defer r.Body.Close()
 
 	type request struct {
@@ -214,15 +260,36 @@ func (cc *DevicePairingController) VerifyPairingCode(w http.ResponseWriter, r *h
 	}
 
 	var req request
-
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPairingBodyBytes)
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
-	carepartnerID, err := cc.Service.VerifyPairingCode(req.Code, req.CaregiverID, req.CarepartnerName)
+	// Prefer the authenticated session's caregiver ID; fall back to request body until PR 5.
+	caregiverID := req.CaregiverID
+	if sessionUserID, ok := mw.UserID(r.Context()); ok {
+		caregiverID = sessionUserID
+	}
+
+	carepartnerID, err := cc.Service.VerifyPairingCode(r.Context(), req.Code, caregiverID, req.CarepartnerName)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		switch {
+		case errors.Is(err, pairingSvc.ErrPairingCodeEmpty),
+			errors.Is(err, pairingSvc.ErrInvalidCaregiverID),
+			errors.Is(err, pairingSvc.ErrPairingCodeNotFound),
+			errors.Is(err, pairingSvc.ErrPairingCodeUsed),
+			errors.Is(err, pairingSvc.ErrPairingCodeExpired),
+			errors.Is(err, pairingSvc.ErrInvalidPairingToken):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, pairingSvc.ErrAlreadyPaired):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			log.Printf("verify pairing code failed: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+		}
 		return
 	}
 
@@ -237,15 +304,37 @@ func (cc *DevicePairingController) VerifyPairingCode(w http.ResponseWriter, r *h
 //
 
 func (cc *DevicePairingController) IsDevicePaired(w http.ResponseWriter, r *http.Request) {
-
 	defer r.Body.Close()
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, maxPairingBodyBytes)
+	}
 
+	if bearer := mw.ExtractBearerToken(r, false); bearer != "" {
+		status, err := cc.Service.CheckPairingStatusByToken(r.Context(), bearer)
+		if err != nil {
+			if errors.Is(err, auth.ErrDeviceTokenNotFound) {
+				writeError(w, http.StatusUnauthorized, "invalid device token")
+				return
+			}
+			log.Printf("check pairing status failed: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal server error")
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"ok":             true,
+			"paired":         status.Activated,
+			"carepartner_id": status.CarepartnerID,
+		})
+		return
+	}
+
+	// TODO(PR 5): require device token once all tablets use device tokens.
 	type request struct {
 		CarepartnerID int `json:"carepartner_id"`
 	}
 
 	var req request
-
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
@@ -253,14 +342,13 @@ func (cc *DevicePairingController) IsDevicePaired(w http.ResponseWriter, r *http
 
 	paired, err := cc.Service.IsDevicePaired(req.CarepartnerID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+		log.Printf("check legacy pairing status failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
-	response := map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"ok":     true,
 		"paired": paired,
-	}
-
-	writeJSON(w, http.StatusOK, response)
+	})
 }

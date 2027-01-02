@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	mw "server/internal/middleware"
 	model "server/internal/models/scheduled_items"
 	svc "server/internal/services/scheduled_items"
 )
@@ -42,10 +43,16 @@ type ScheduledItemServiceInterface interface {
 // ---- Controller ----
 type ScheduledItemController struct {
 	Service ScheduledItemServiceInterface
+	Access  mw.CarepartnerAccess
 }
 
 func NewScheduledItemController(s ScheduledItemServiceInterface) *ScheduledItemController {
 	return &ScheduledItemController{Service: s}
+}
+
+func (c *ScheduledItemController) WithAccess(access mw.CarepartnerAccess) *ScheduledItemController {
+	c.Access = access
+	return c
 }
 
 // ScheduledItemError is the body of every error response from these endpoints
@@ -126,6 +133,11 @@ func (c *ScheduledItemController) CreateItemHandler(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
 	}
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || in.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, in.CarepartnerID) {
+			return
+		}
+	}
 
 	item, err := c.Service.CreateItem(in)
 	if err != nil {
@@ -150,6 +162,9 @@ func (c *ScheduledItemController) CreateItemHandler(w http.ResponseWriter, r *ht
 func (c *ScheduledItemController) ListItemsHandler(w http.ResponseWriter, r *http.Request) {
 	carepartnerID, ok := carepartnerParam(w, r)
 	if !ok {
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 
@@ -183,6 +198,9 @@ func (c *ScheduledItemController) GetItemHandler(w http.ResponseWriter, r *http.
 		writeServiceError(w, err)
 		return
 	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, item.CarepartnerID) {
+		return
+	}
 
 	writeJSON(w, http.StatusOK, item)
 }
@@ -211,6 +229,19 @@ func (c *ScheduledItemController) UpdateItemHandler(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
 	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Service.GetItem(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
+		if in.CarepartnerID > 0 && in.CarepartnerID != existing.CarepartnerID && !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, in.CarepartnerID) {
+			return
+		}
+	}
 
 	item, err := c.Service.UpdateItem(id, in)
 	if err != nil {
@@ -238,6 +269,16 @@ func (c *ScheduledItemController) DeleteItemHandler(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusNotFound, CodeNotFound, svc.ErrNotFound.Error())
 		return
 	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Service.GetItem(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
+	}
 
 	q := r.URL.Query()
 	if err := c.Service.DeleteItem(id, q.Get("scope"), q.Get("date")); err != nil {
@@ -264,6 +305,9 @@ func (c *ScheduledItemController) DeleteItemHandler(w http.ResponseWriter, r *ht
 func (c *ScheduledItemController) CalendarHandler(w http.ResponseWriter, r *http.Request) {
 	carepartnerID, ok := carepartnerParam(w, r)
 	if !ok {
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	mw "server/internal/middleware"
 	playback "server/internal/models/playback"
 	"server/internal/realtime"
 	playbackSvc "server/internal/services/playback"
@@ -35,10 +36,16 @@ type Notifier interface {
 type PlaybackController struct {
 	Service  PlaybackServiceInterface
 	Notifier Notifier
+	Access   mw.CarepartnerAccess
 }
 
 func NewPlaybackController(service PlaybackServiceInterface, notifier Notifier) *PlaybackController {
 	return &PlaybackController{Service: service, Notifier: notifier}
+}
+
+func (c *PlaybackController) WithAccess(access mw.CarepartnerAccess) *PlaybackController {
+	c.Access = access
+	return c
 }
 
 // CreatePlaybackRequest names the media to play. scheduled_item_id is required when
@@ -69,6 +76,9 @@ type UpdateStatusRequest struct {
 func (c *PlaybackController) CreatePlaybackHandler(w http.ResponseWriter, r *http.Request) {
 	var req CreatePlaybackRequest
 	if !decodeRequest(w, r, &req) {
+		return
+	}
+	if req.CarepartnerID > 0 && !mw.CheckCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
 		return
 	}
 	p, err := c.Service.CreatePlayback(r.Context(), req.CarepartnerID, req.MediaID, req.ScheduledItemID, req.Source, req.ExpiresAt)
@@ -102,6 +112,9 @@ func (c *PlaybackController) UpdateStatusHandler(w http.ResponseWriter, r *http.
 	if !decodeRequest(w, r, &req) {
 		return
 	}
+	if req.CarepartnerID > 0 && !mw.CheckCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+		return
+	}
 	p, err := c.Service.UpdateStatus(r.Context(), id, req.CarepartnerID, req.Status)
 	if err != nil {
 		writeServiceError(w, err)
@@ -131,6 +144,9 @@ func (c *PlaybackController) GetPlaybackHandler(w http.ResponseWriter, r *http.R
 	carepartnerID, err := strconv.Atoi(r.URL.Query().Get("carepartner_id"))
 	if err != nil || carepartnerID <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid carepartner ID"})
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 	p, err := c.Service.GetPlayback(r.Context(), id, carepartnerID)
@@ -171,6 +187,11 @@ func (c *PlaybackController) RatePlaybackHandler(w http.ResponseWriter, r *http.
 	if !decodeRequest(w, r, &req) {
 		return
 	}
+	if _, isDevice := mw.DeviceCarepartnerID(r.Context()); isDevice || req.CarepartnerID > 0 {
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, req.CarepartnerID) {
+			return
+		}
+	}
 	p, err := c.Service.RatePlayback(r.Context(), id, req.CarepartnerID, req.Rating)
 	if err != nil {
 		writeServiceError(w, err)
@@ -198,6 +219,9 @@ func (c *PlaybackController) ListPlaybacksHandler(w http.ResponseWriter, r *http
 	carepartnerID, err := strconv.Atoi(query.Get("carepartner_id"))
 	if err != nil || carepartnerID <= 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid carepartner ID"})
+		return
+	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
 		return
 	}
 	limit := defaultListLimit

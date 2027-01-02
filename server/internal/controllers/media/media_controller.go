@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	mw "server/internal/middleware"
 	models "server/internal/models/media"
 	mediaSvc "server/internal/services/media"
 )
@@ -51,10 +52,16 @@ type MediaServiceInterface interface {
 // ---- Controller ----
 type MediaController struct {
 	Services MediaServiceInterface
+	Access   mw.CarepartnerAccess
 }
 
 func NewMediaController(s MediaServiceInterface) *MediaController {
 	return &MediaController{Services: s}
+}
+
+func (c *MediaController) WithAccess(access mw.CarepartnerAccess) *MediaController {
+	c.Access = access
+	return c
 }
 
 // MediaError is the body of every error response from the media endpoints
@@ -236,6 +243,9 @@ func (c *MediaController) UploadMediaHandler(w http.ResponseWriter, r *http.Requ
 		writeMediaError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid carepartner_id")
 		return
 	}
+	if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, carepartnerID) {
+		return
+	}
 
 	file, handler, err := r.FormFile("file")
 	if err != nil {
@@ -319,6 +329,9 @@ func (c *MediaController) ListMediaHandler(w http.ResponseWriter, r *http.Reques
 		writeMediaError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid carepartner_id")
 		return
 	}
+	if !mw.CheckCarepartnerAccess(w, r, c.Access, carepartnerID) {
+		return
+	}
 
 	filter := models.ListFilter{Kind: query.Get("kind"), Situation: query.Get("situation")}
 	if raw := query.Get("family_member_id"); raw != "" {
@@ -368,6 +381,9 @@ func (c *MediaController) GetMediaHandler(w http.ResponseWriter, r *http.Request
 		writeServiceError(w, err)
 		return
 	}
+	if !mw.CheckCarepartnerAccess(w, r, c.Access, m.CarepartnerID) {
+		return
+	}
 
 	writeMediaJSON(w, http.StatusOK, m)
 }
@@ -387,6 +403,16 @@ func (c *MediaController) GetMediaFileHandler(w http.ResponseWriter, r *http.Req
 	if !ok {
 		writeMediaError(w, http.StatusNotFound, CodeNotFound, mediaSvc.ErrNotFound.Error())
 		return
+	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Services.GetMedia(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
 	}
 
 	m, file, err := c.Services.OpenFile(r.Context(), id)
@@ -431,6 +457,16 @@ func (c *MediaController) RenameMediaHandler(w http.ResponseWriter, r *http.Requ
 		writeMediaError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
 	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Services.GetMedia(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
+	}
 
 	m, err := c.Services.Rename(id, req.DisplayName)
 	if err != nil {
@@ -474,6 +510,16 @@ func (c *MediaController) SetMediaTagsHandler(w http.ResponseWriter, r *http.Req
 		writeMediaError(w, http.StatusBadRequest, CodeInvalidRequest, "invalid request body")
 		return
 	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Services.GetMedia(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
+	}
 
 	m, err := c.Services.SetTags(id, mediaSvc.Tags{Situations: req.Situations, FamilyMemberIDs: req.FamilyMemberIDs})
 	if err != nil {
@@ -498,6 +544,16 @@ func (c *MediaController) DeleteMediaHandler(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		writeMediaError(w, http.StatusNotFound, CodeNotFound, mediaSvc.ErrNotFound.Error())
 		return
+	}
+	if c.Access != nil && mw.IsAuthenticated(r.Context()) {
+		existing, err := c.Services.GetMedia(id)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		if !mw.CheckCaregiverCarepartnerAccess(w, r, c.Access, existing.CarepartnerID) {
+			return
+		}
 	}
 
 	if err := c.Services.Delete(r.Context(), id); err != nil {
